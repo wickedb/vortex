@@ -207,7 +207,18 @@ typedef struct {
     uint32_t     block_dim[3];
     uint32_t     lmem_size;
     uint32_t     cluster_dim[3];
+    // VX_LAUNCH_FLAG_*. Read only when struct_size covers it, so callers
+    // built against the struct without it keep working.
+    uint32_t     flags;
 } vx_launch_info_t;
+
+// Skip the cache flush that normally trails a launch, so the shared caches
+// stay warm into the next launch. The caller owns coherence: the kernel's
+// writes may still sit in its L1 until a later flushed launch or scrub.
+// For measurement and tests of cross-launch cache behaviour. Not usable on
+// SimX, which resets its caches at every launch (dirty L1 data is lost), and
+// in RTL a tenant change flushes the hierarchy anyway (the T8 scrub).
+#define VX_LAUNCH_FLAG_KEEP_CACHES (1u << 0)
 
 // 3D-strided DMA descriptor for the rect enqueue ops. Mirrors OpenCL 1.2's
 // clEnqueue{Read,Write,Copy}BufferRect parameter block.

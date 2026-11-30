@@ -860,7 +860,7 @@ vx_result_t Device::ensure_mmu_satp() {
     return VX_SUCCESS;
 }
 
-vx_result_t Device::cp_submit_launch() {
+vx_result_t Device::cp_submit_launch(bool flush_caches) {
     {
         auto r = ensure_mmu_satp();
         if (r != VX_SUCCESS) {
@@ -882,8 +882,10 @@ vx_result_t Device::cp_submit_launch() {
     }
     // Cache coherence: post an explicit cache flush right after the launch
     // (ACQUIRE_MEM model) so the host observes coherent kernel results.
-    r = cp_submit_cache_flush();
-    if (r != VX_SUCCESS) return r;
+    if (flush_caches) {
+        r = cp_submit_cache_flush();
+        if (r != VX_SUCCESS) return r;
+    }
     // In a batch the flush has only been appended, not retired — defer the
     // COUT drain to cp_batch_end (one drain for the whole sequence).
     if (tls_batch_owner == this) return VX_SUCCESS;

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <cstring>
 
 namespace vx {
@@ -287,11 +288,18 @@ vx_result_t Queue::enqueue_copy(Buffer* dst, uint64_t do_, Buffer* src,
     return r;
 }
 
+namespace {
+uint32_t launch_flags(const vx_launch_info_t* info) {
+    return info->struct_size >= offsetof(vx_launch_info_t, flags) + sizeof(info->flags)
+         ? info->flags : 0;
+}
+} // namespace
+
 vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
                                   uint32_t nw, const vx_event_h* w,
                                   vx_event_h* out) {
     if (!info) return VX_ERR_INVALID_VALUE;
-    if (info->struct_size < sizeof(vx_launch_info_t))
+    if (info->struct_size < offsetof(vx_launch_info_t, flags))
         return VX_ERR_INVALID_INFO;
     if (info->ndim > 3) return VX_ERR_INVALID_VALUE;
     if (info->args_size != 0 && !info->args_host) return VX_ERR_INVALID_VALUE;
@@ -327,6 +335,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
     // kernel==NULL and args_host==NULL are the analogous PC / ARG hatches.
     const uint32_t ndim      = info->ndim;
     const uint32_t lmem_size = info->lmem_size;
+    const bool flush_caches  = !(launch_flags(info) & VX_LAUNCH_FLAG_KEEP_CACHES);
     std::array<uint32_t, 3> grid_in  = {1, 1, 1};
     std::array<uint32_t, 3> block_in = {1, 1, 1};
     for (uint32_t i = 0; i < ndim; ++i) {
@@ -383,7 +392,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
 
     Command cmd;
     cmd.queued_ns = now_ns();
-    cmd.work = [this, kernel, ndim, lmem_size, grid_in, block_in, lg_in,
+    cmd.work = [this, kernel, ndim, lmem_size, flush_caches, grid_in, block_in, lg_in,
                 args_blob = std::move(args_blob)](uint64_t* s, uint64_t* e) {
         // Launch PCs, derived from the retained kernel handle. has_kernel is
         // false on the legacy escape hatch (caller pre-programmed the DCRs).
@@ -505,7 +514,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
             // the engine retires (the engine retires only after Vortex
             // signals done, so Q_SEQNUM advance means the kernel
             // finished).
-            r = device_->cp_submit_launch();
+            r = device_->cp_submit_launch(flush_caches);
             *e = now_ns();
         }
 
@@ -579,7 +588,7 @@ vx_result_t cmd_build_recs(const vx_command_t* commands, uint32_t count,
         } else if (c.type == VX_COMMAND_LAUNCH) {
             const vx_launch_info_t* info = c.data.launch;
             if (!info) return fail(VX_ERR_INVALID_VALUE);
-            if (info->struct_size < sizeof(vx_launch_info_t))
+            if (info->struct_size < offsetof(vx_launch_info_t, flags))
                 return fail(VX_ERR_INVALID_INFO);
             if (info->ndim > 3) return fail(VX_ERR_INVALID_VALUE);
             if (info->args_size != 0 && !info->args_host)
