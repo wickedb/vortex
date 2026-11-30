@@ -145,7 +145,7 @@ void generate_random_graph(int num_nodes, int max_edges_per_node,
     nodes[i].no_of_edges = num_edges;
 
     for (int e = 0; e < num_edges; ++e) {
-      int dest_node = Comparator<int32_t>::generate() % num_nodes;
+      int dest_node = rand() % num_nodes;
       edges.push_back(dest_node);
       edge_count++;
     }
