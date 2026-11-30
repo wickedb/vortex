@@ -304,6 +304,11 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
     // derived from this handle inside the work lambda, so it is the only
     // kernel-state we capture.
     Kernel* kernel = (info->kernel != nullptr) ? to_kernel(info->kernel) : nullptr;
+    // A module loaded on a queue (vx_module_load_file_on_queue) is that
+    // tenant's code: only its own queue launches it.
+    if (kernel && kernel->module()->slotted()
+        && kernel->module()->owner_queue() != hw_queue_)
+        return VX_ERR_INVALID_VALUE;
     if (kernel) kernel->retain();
 
     // Copy the args block now so the caller can free/reuse `info` (and the
@@ -420,12 +425,21 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
 
         // ---- Stage the kernel-args blob into a device scratch slot.
         // Empty blob → caller pre-programmed the ARG DCRs (legacy path).
+        // A slotted module's arguments go in its own argument granule,
+        // claimed for this queue's tenant; others share the device pool.
         uint64_t args_addr   = 0;
         bool     args_pooled = false;
         bool     args_staged = !args_blob.empty();
+        Module*  args_mod    = (kernel && kernel->module()->slotted())
+                             ? kernel->module() : nullptr;
+        auto args_release = [&]() {
+            if (args_mod) args_mod->args_release(args_addr);
+            else          device_->args_slot_release(args_addr, args_pooled);
+        };
         if (args_staged) {
-            auto r = device_->args_slot_acquire(args_blob.size(),
-                                                &args_addr, &args_pooled);
+            auto r = args_mod ? args_mod->args_acquire(args_blob.size(), &args_addr)
+                              : device_->args_slot_acquire(args_blob.size(),
+                                                           &args_addr, &args_pooled);
             if (r != VX_SUCCESS) {
                 if (kernel) kernel->release();
                 *s = *e = now_ns(); return r;
@@ -433,7 +447,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
             r = device_->dev_write(args_addr, args_blob.data(),
                                    args_blob.size());
             if (r != VX_SUCCESS) {
-                device_->args_slot_release(args_addr, args_pooled);
+                args_release();
                 if (kernel) kernel->release();
                 *s = *e = now_ns();
                 return r;
@@ -451,7 +465,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
                 auto _r = device_->cp_submit_dcr_write((addr), (uint32_t)(val)); \
                 if (_r != VX_SUCCESS) {                                       \
                     if (args_staged)                                          \
-                        device_->args_slot_release(args_addr, args_pooled);   \
+                        args_release();                                       \
                     if (kernel) kernel->release();                            \
                     *s = *e = now_ns();                                       \
                     return _r;                                                \
@@ -498,7 +512,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
         // Launch retired — the kernel has consumed its args. Return the
         // scratch slot to the pool for the next launch.
         if (args_staged)
-            device_->args_slot_release(args_addr, args_pooled);
+            args_release();
         if (kernel) kernel->release();
         return r;
     };
@@ -610,6 +624,12 @@ vx_result_t cmd_stage_qmds(Device* device_, const std::vector<CmdRec>& recs,
     for (size_t i = 0; i < recs.size() && r == VX_SUCCESS; ++i) {
         const CmdRec& rec = recs[i];
         if (!rec.is_launch) continue;
+        // Command lists stage arguments in the device pool, not in a
+        // slotted module's own granule: not supported for those modules.
+        if (rec.kernel && rec.kernel->module()->slotted()) {
+            r = VX_ERR_NOT_SUPPORTED;
+            break;
+        }
         CmdStaged& st = staged[i];
 
         // 1) Args blob.
@@ -1227,6 +1247,24 @@ vx_result_t Queue::enqueue_dcr_write(uint32_t addr, uint32_t value,
         return r;
     };
     return this->enqueue(std::move(cmd), nw, w, out);
+}
+
+vx_result_t Queue::run_sync(std::function<vx_result_t()> fn) {
+    auto res = std::make_shared<vx_result_t>(VX_SUCCESS);
+    Command cmd;
+    cmd.queued_ns = now_ns();
+    cmd.work = [this, fn, res](uint64_t* s, uint64_t* e) {
+        *s = now_ns();
+        std::lock_guard<std::mutex> g(enqueue_mu_);
+        *res = fn();
+        *e = now_ns();
+        return *res;
+    };
+    auto r = this->enqueue(std::move(cmd), 0, nullptr, nullptr);
+    if (r != VX_SUCCESS) return r;
+    r = this->finish(VX_TIMEOUT_INFINITE);
+    if (r != VX_SUCCESS) return r;
+    return *res;
 }
 
 vx_result_t Queue::enqueue_dcr_read(uint32_t addr, uint32_t* host_dst,

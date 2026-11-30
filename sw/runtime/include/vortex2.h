@@ -309,6 +309,15 @@ vx_result_t vx_module_load_file  (vx_device_h dev, const char* path,
                                   vx_module_h* out);
 vx_result_t vx_module_load_bytes (vx_device_h dev, const void* bytes,
                                   size_t size, vx_module_h* out);
+// Load a .vxbin as tenant q's code (checker builds; the kernel runs as the
+// launching queue's tenant). The image must be linked at the start of a
+// checker granule (its STARTUP_ADDR is the tenant's code slot), fit in that
+// granule, and have no writable data. Through q, the granule is claimed for
+// q, uploaded, read back and re-granted read+fetch only; the next granule is
+// claimed for q to hold the arguments of this module's launches. The module
+// launches only on q (vx_enqueue_launch; not vx_enqueue_commands/draw).
+vx_result_t vx_module_load_file_on_queue(vx_queue_h q, const char* path,
+                                         vx_module_h* out);
 vx_result_t vx_module_retain     (vx_module_h mod);
 vx_result_t vx_module_release    (vx_module_h mod);
 

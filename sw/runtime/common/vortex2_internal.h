@@ -603,6 +603,21 @@ public:
     static vx_result_t load_file (Device* dev, const char* path, Module** out);
     static vx_result_t load_bytes(Device* dev, const void* bytes, size_t size,
                                   Module** out);
+    // Load through tenant q's queue into the image's own code slot
+    // (vx_module_load_file_on_queue): the image must be linked at a granule
+    // boundary and fit in one granule. On q's worker, so every claim and the
+    // upload are attributed to q: claim the code granule {q} R|W, upload,
+    // read back, re-grant it {q} R|X, and claim the next granule {q} R|W for
+    // the argument blocks of this module's launches.
+    static vx_result_t load_bytes_on_queue(Queue* q, const void* bytes,
+                                           size_t size, Module** out);
+
+    // A module loaded on a queue launches only from that queue, and stages
+    // its launches' arguments in its own argument granule.
+    bool        slotted()     const { return slotted_; }
+    uint32_t    owner_queue() const { return owner_queue_; }
+    vx_result_t args_acquire(uint64_t size, uint64_t* addr);
+    void        args_release(uint64_t addr);
 
     Device*  device()      { return device_; }
     Buffer*  image()       { return image_; }
@@ -623,6 +638,10 @@ private:
     // base_addr_.
     vx_result_t parse_symbols(const void* bytes, size_t size);
 
+    // Fill symbols_ from a parsed .vxbin (the footer, or "main" @ base).
+    void set_symbols(const uint8_t* bytes, size_t size, uint64_t bin_sz,
+                     uint32_t n_syms, bool has_footer);
+
     struct Symbol {
         std::string name;
         uint64_t    pc;
@@ -632,6 +651,14 @@ private:
     Buffer*                              image_;       // refcounted
     uint64_t                             base_addr_;
     std::vector<Symbol>                  symbols_;
+    // Slotted modules only (load_bytes_on_queue).
+    bool                                 slotted_     = false;
+    uint32_t                             owner_queue_ = 0;
+    Buffer*                              args_image_  = nullptr; // refcounted
+    uint64_t                             args_base_   = 0;
+    uint64_t                             args_next_   = 0;       // bump offset
+    std::mutex                           args_mu_;
+    std::vector<uint64_t>                args_free_;
     std::mutex                           kcache_mu_;
     std::map<std::string, Kernel*>       kernel_cache_;   // weak refs (no retain)
 };
@@ -667,6 +694,12 @@ public:
 
     Device*  device()                  { return device_; }
     uint32_t flags()              const{ return flags_; }
+    uint32_t hw_queue()           const{ return hw_queue_; }   // = tenant
+
+    // Run fn on this queue's worker, in order with everything enqueued
+    // before it, and wait for it. Device submissions inside fn are
+    // attributed to this queue (the worker is bound to it).
+    vx_result_t run_sync(std::function<vx_result_t()> fn);
     bool     profiling_enabled()  const{ return (flags_ & VX_QUEUE_PROFILING_ENABLE) != 0; }
 
     vx_result_t flush();
