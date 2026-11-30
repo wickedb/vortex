@@ -370,6 +370,17 @@ module VX_scheduler import VX_gpu_pkg::*; #(
                 end
             end
 
+            // The kernel-change scrub (T8): last, so it wins any same-cycle
+            // write. No warp runs while the socket holds the dispatch beat.
+            if (sched_csr_if.csr_scrub) begin
+                mscratch_r <= '0;
+                mstatus_r  <= '0;
+                mtvec_r    <= '0;
+                mepc_r     <= '0;
+                mcause_r   <= '0;
+                mtval_r    <= '0;
+            end
+
             if (busy) begin
                 cycles <= cycles + 1;
             end

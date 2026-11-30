@@ -53,6 +53,12 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
     logic [NUM_TRAP_CSRS-1:0]       trap_csr_wr_valid;
     logic [`VX_CFG_XLEN-1:0]               trap_csr_wr_data;
 
+    // The kernel-change scrub (P1_and_taint_specv2.md T8): while high, both
+    // sides clear every kernel-writable CSR they hold (fcsr, satp; mscratch
+    // and the trap CSRs) so nothing a kernel set survives a scrub boundary.
+    // Driven by VX_core, not by either end of this interface.
+    logic                           csr_scrub;
+
     modport master (
         output cycles,
         output instret,
@@ -75,7 +81,8 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         input  csr_wr_wid,
         input  csr_wr_data,
         input  trap_csr_wr_valid,
-        input  trap_csr_wr_data
+        input  trap_csr_wr_data,
+        input  csr_scrub
     );
 
     modport slave (
@@ -100,7 +107,8 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         output csr_wr_wid,
         output csr_wr_data,
         output trap_csr_wr_valid,
-        output trap_csr_wr_data
+        output trap_csr_wr_data,
+        input  csr_scrub
     );
 
 endinterface

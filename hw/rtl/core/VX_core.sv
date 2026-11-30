@@ -492,6 +492,8 @@ module VX_core import VX_gpu_pkg::*, VX_tlb_pkg::*; #(
     end
     assign scrub_flush = (scrub_state == SCRUB_FLUSH);
     assign scrub_zero  = (scrub_state == SCRUB_ZERO);
+    // CSRs are cleared alongside the register banks (the whole ZERO state).
+    assign sched_csr_if.csr_scrub = scrub_zero;
     assign scrub_done  = (scrub_state == SCRUB_DONE);
 
     // Address translation is relocated to the socket (one MMU per L1 cache).

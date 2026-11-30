@@ -331,7 +331,7 @@ import VX_fpu_pkg::*;
     end
 
     always @(posedge clk) begin
-        if (reset) begin
+        if (reset || sched_csr_if.csr_scrub) begin   // T8 scrub: frm and fflags
             fcsr <= '0;
         end else begin
             fcsr <= fcsr_n;
@@ -347,7 +347,7 @@ import VX_fpu_pkg::*;
     // Surfaced on sched_csr_if.satp so VX_core can pick it up directly
     // off the shared interface instead of routing through SFU/execute.
     always @(posedge clk) begin
-        if (reset) begin
+        if (reset || sched_csr_if.csr_scrub) begin
             satp <= '0;
         end else if (write_sel[WR_SATP]) begin
             satp <= wr_data_r;
