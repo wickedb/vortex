@@ -264,6 +264,9 @@ ProcessorImpl::ProcessorImpl()
             << std::endl;
 #endif
   // reset the device
+  perf_mem_reads_ = 0;
+  perf_mem_writes_ = 0;
+  perf_mem_latency_ = 0;
   this->reset();
 }
 
@@ -448,9 +451,8 @@ void ProcessorImpl::scrub_boundary() {
 
 void ProcessorImpl::reset() {
   SimPlatform::instance().reset();
-  perf_mem_reads_ = 0;
-  perf_mem_writes_ = 0;
-  perf_mem_latency_ = 0;
+  // The memory counters accumulate across launches, like the core counters
+  // (cycles, instrs) and the RTL's: they are zeroed once, at construction.
   perf_mem_pending_reads_ = 0;
   is_cycle_initialized_ = false;
 }
