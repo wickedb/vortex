@@ -102,7 +102,9 @@ void autoclaim_buffer(Device* dev, uint64_t dev_addr, uint64_t size) {
   w(VX_DCR_CHECKER_BUF_BASE,   (uint32_t)dev_addr);
   w(VX_DCR_CHECKER_BUF_SIZE,   (uint32_t)size);
   w(VX_DCR_CHECKER_BUF_OWNER,  cfg.owner);
-  w(VX_DCR_CHECKER_BUF_PERMS,  VX_CHECKER_PERM_R | VX_CHECKER_PERM_W);
+  // X too: the module image is reserved, and so claimed, like any buffer,
+  // and fetch needs X (T9). One owner, so nothing else depends on the perms.
+  w(VX_DCR_CHECKER_BUF_PERMS,  VX_CHECKER_PERM_R | VX_CHECKER_PERM_W | VX_CHECKER_PERM_X);
   w(VX_DCR_CHECKER_BUF_SHARED, 0);  // no grant to non-owners under Tier 1
   w(VX_DCR_CHECKER_BUF_EPOCH,  VX_CHECKER_GRANT_NO_EXPIRY);
   w(VX_DCR_CHECKER_BUF_COMMIT, 1);  // installs the staged claim
