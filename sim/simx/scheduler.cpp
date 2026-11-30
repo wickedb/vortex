@@ -48,6 +48,7 @@ void warp_t::reset() {
   // register, and a launch is not a device reset. It is zero-initialized at
   // construction, and every activation path assigns the PC before it is read.
   this->uuid = 0;
+  this->mscratch = 0;   // as the RTL scrub (T8); CTA dispatch sets it before use
   this->fcsr = 0;
   this->mstatus = 0;
   this->mtvec   = 0;
