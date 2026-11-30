@@ -1,0 +1,4 @@
+hidden=128 seed=1 epochs=40 best_epoch=4
+train_acc=0.9424 val_acc=0.9542 test_acc=0.8429
+test_correct=526/624
+dataset=pneumoniamnist.npz sha256=e1792d3f03751cb101e99f19a63b3c1941436c988665f47853417b05be250cd8
