@@ -1,7 +1,6 @@
 #ifndef _COMMON_H_
 #define _COMMON_H_
 
-#define MAX_NODES 100000
 
 struct Node {
   int starting;

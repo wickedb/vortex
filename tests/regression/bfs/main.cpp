@@ -153,7 +153,7 @@ void generate_random_graph(int num_nodes, int max_edges_per_node,
 }
 
 static void bfs_cpu(Node graph_nodes[], int graph_edges[], int num_nodes, int source, int cost[]) {
-  int queue[MAX_NODES];
+  std::vector<int> queue(num_nodes);
   int head = 0, tail = 0;
 
   // Initialize cost array to -1 (unvisited)
