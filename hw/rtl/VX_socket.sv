@@ -791,8 +791,9 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // local memory are not cleared by reset in synthesis, and the host may
     // reset the device between two tenants' kernels.
     ///////////////////////////////////////////////////////////////////////////
-    // Declared ahead of the scrub, which waits on it; driven by the cores below.
+    // Declared ahead of the scrub, which waits on them; driven below.
     wire [`VX_CFG_SOCKET_SIZE-1:0] per_core_busy;
+    wire [`VX_CFG_SOCKET_SIZE-1:0] per_core_kmu_valid;
 
 `ifdef VX_CFG_CHECKER_ENABLE
     // A refusal at elaboration (STATIC_ASSERT fires only in simulation).
@@ -832,7 +833,21 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     wire needs_scrub = !scrubbed_r && (new_tenant || (new_kernel && scrub_kmu_req.clean));
     wire start_scrub = init_pending_r || needs_scrub;
     // A needed scrub (and so the beat behind it) waits for the core to drain.
-    wire core_idle   = ~(|per_core_busy);
+    // Sampled into a register: the core's busy is a deep cone (it reaches
+    // through the memory arbiter that the scrub itself steers), and it must
+    // not sit in front of the scrub FSM's enable. The sample is one cycle
+    // old, so it also counts a beat accepted or still in a per-core skid in
+    // that cycle as not idle. While start_scrub is up the beat is held
+    // (scrub_hold), so nothing can make the core busy after the sample.
+    reg core_idle;
+    always @(posedge clk) begin
+        if (reset) begin
+            core_idle <= 1'b0;
+        end else begin
+            core_idle <= ~(|per_core_busy) && ~(|per_core_kmu_valid)
+                      && ~(kmu_bus_if[0].valid && kmu_bus_if[0].ready);
+        end
+    end
 
     typedef enum logic [1:0] { SC_IDLE, SC_CORE, SC_STACK } sc_state_e;
     sc_state_e sc_state;
@@ -1244,7 +1259,6 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // combinationally -- the beat presented at the socket input and any beat resident
     // in a per-core output skid -- so an in-transit launch stays visible on the
     // presented cycle. The child (per_core_busy) aggregation stays registered.
-    wire [`VX_CFG_SOCKET_SIZE-1:0] per_core_kmu_valid;
     for (genvar i = 0; i < `VX_CFG_SOCKET_SIZE; ++i) begin : g_kmu_link_valid
         assign per_core_kmu_valid[i] = per_core_kmu_bus_if[i].valid;
     end
