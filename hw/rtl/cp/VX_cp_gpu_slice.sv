@@ -53,16 +53,19 @@ module VX_cp_gpu_slice (
         .data_out (gpu_side.start)
     );
 
-    // DCR response (valid + data) and busy level: GPU -> CP.
+    // DCR response (valid + data), busy level and start ack: GPU -> CP.
+    // start_ack and busy share this one register, so they reach the CP in
+    // the same cycle they left the GPU, whatever the depth of the crossing.
+    // RESETW resets the top bits: start_ack and rsp_valid; busy/data need none.
     VX_pipe_register #(
-        .DATAW  (1 + `VX_DCR_DATA_BITS + 1),
-        .RESETW (1) // reset rsp_valid (LSB); busy/data need no reset
+        .DATAW  (2 + 1 + `VX_DCR_DATA_BITS),
+        .RESETW (2)
     ) rsp_reg (
         .clk      (clk),
         .reset    (reset),
         .enable   (1'b1),
-        .data_in  ({gpu_side.busy, gpu_side.dcr_rsp_data, gpu_side.dcr_rsp_valid}),
-        .data_out ({cp_side.busy, cp_side.dcr_rsp_data, cp_side.dcr_rsp_valid})
+        .data_in  ({gpu_side.start_ack, gpu_side.dcr_rsp_valid, gpu_side.busy, gpu_side.dcr_rsp_data}),
+        .data_out ({cp_side.start_ack,  cp_side.dcr_rsp_valid,  cp_side.busy,  cp_side.dcr_rsp_data})
     );
 
 endmodule

@@ -120,6 +120,7 @@ module VX_cp_core_top
   input  wire [`VX_DCR_DATA_BITS-1:0] gpu_dcr_rsp_data,
   output wire                       gpu_start,
   input  wire                       gpu_busy,
+  input  wire                       gpu_start_ack,
 
   // ---- IRQ ----
   output wire                       irq,
@@ -226,6 +227,7 @@ module VX_cp_core_top
   assign gpu_if_inst.dcr_rsp_data  = gpu_dcr_rsp_data;
   assign gpu_start         = gpu_if_inst.start;
   assign gpu_if_inst.busy  = gpu_busy;
+  assign gpu_if_inst.start_ack = gpu_start_ack;
 
   VX_cp_core #(
     .NUM_QUEUES (NUM_QUEUES),

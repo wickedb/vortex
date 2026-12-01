@@ -105,7 +105,9 @@ module rtlsim_shim import VX_gpu_pkg::*; #(
         .dcr_rsp_data   (dcr_rsp_data),
 
         .start          (start),
-        .busy           (busy)
+        .busy           (busy),
+        // The host here waits on busy itself (processor.cpp); no CP to ack.
+        `UNUSED_PIN     (start_ack)
     );
 
     wire                            mem_req_valid_a [VX_MEM_PORTS];

@@ -10,9 +10,9 @@
 //                bus, one per accepted cycle (dcr_req_ready) → SETTLE
 //   SETTLE       a few cycles with no start, so the last write reaches the
 //                GPU first → PULSE_START
-//   PULSE_START  one-cycle `start` pulse → WAIT_BUSY
-//   WAIT_BUSY    gpu_busy ↑ → WAIT_DRAIN
-//   WAIT_DRAIN   gpu_busy ↓ → done pulse → IDLE
+//   PULSE_START  one-cycle `start` pulse → WAIT_ACK
+//   WAIT_ACK     gpu_start_ack → WAIT_DRAIN
+//   WAIT_DRAIN   gpu_busy low → done pulse → IDLE
 //
 // Coverage:
 //   1. Reset → IDLE, idle high, no spurious start/done/request.
@@ -23,7 +23,10 @@
 //      start only after the last write and the settle; idle low throughout.
 //   4. Back-pressure: dcr_req_ready held low stalls the replay on the same
 //      slot (no skipped or repeated writes).
-//   5. WAIT_BUSY waits indefinitely for busy; start and done are one cycle.
+//   5. WAIT_ACK waits indefinitely for the ack; start and done are one cycle.
+//   6. Busy that predates the launch (high, then a gap, before the ack) is
+//      neither taken as the start nor, when it falls, retires the launch.
+//   7. An ack with busy low (a launch with no work) retires at once.
 // ============================================================================
 
 #include "vl_simulator.h"
@@ -83,6 +86,7 @@ static void launch(vl_simulator<T>& sim, uint64_t& tick, uint32_t q,
     sim->grant         = 1;
     sim->grant_q       = q;
     sim->gpu_busy      = 0;
+    sim->gpu_start_ack = 0;
     sim->dcr_req_ready = 1;
     settle_inputs(sim);
     EXPECT(sim->idle == 1, "idle should be high before the grant edge");
@@ -127,15 +131,22 @@ static void launch(vl_simulator<T>& sim, uint64_t& tick, uint32_t q,
     EXPECT(sim->done == 0, "done should be 0 in PULSE_START");
     cycle(sim, tick);
 
-    // WAIT_BUSY: start low, no done while busy has not risen.
-    for (int i = 0; i < 2; ++i) {
+    // WAIT_ACK: busy from before the launch (a scrub's memory traffic, a DCR
+    // write) rises and then drops before the ack. Neither edge may count.
+    for (int i = 0; i < 4; ++i) {
+        sim->gpu_busy = (i < 2);
         settle_inputs(sim);
         EXPECT(sim->start == 0, "start must be exactly one cycle");
-        EXPECT(sim->done == 0, "done while busy hasn't risen");
+        EXPECT(sim->done == 0, "done before the start was acknowledged");
         cycle(sim, tick);
     }
-    sim->gpu_busy = 1;
+    // The ack arrives with the launch's own busy (none for an empty launch).
+    sim->gpu_start_ack = 1;
+    sim->gpu_busy      = (busy_hold > 0);
+    settle_inputs(sim);
+    EXPECT(sim->done == 0, "done in the ack cycle");
     cycle(sim, tick);
+    sim->gpu_start_ack = 0;
     for (int i = 0; i < busy_hold; ++i) {
         settle_inputs(sim);
         EXPECT(sim->done == 0, "done fired while busy still high");
@@ -144,7 +155,7 @@ static void launch(vl_simulator<T>& sim, uint64_t& tick, uint32_t q,
     }
     sim->gpu_busy = 0;
     settle_inputs(sim);
-    EXPECT(sim->done == 1, "done should pulse on busy falling edge");
+    EXPECT(sim->done == 1, "done should pulse once busy is low after the ack");
     cycle(sim, tick);
     settle_inputs(sim);
     EXPECT(sim->done == 0, "done should not stick after one cycle");
@@ -159,6 +170,7 @@ int main(int argc, char** argv) {
     sim->grant         = 0;
     sim->grant_q       = 0;
     sim->gpu_busy      = 0;
+    sim->gpu_start_ack = 0;
     sim->dcr_req_ready = 1;
     tick = sim.reset(tick);
 

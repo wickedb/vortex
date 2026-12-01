@@ -464,10 +464,15 @@ unconditionally on every backend.
 ## 7. Resource units
 
 - **KMU launch** ([`VX_cp_launch.sv`](../../hw/rtl/cp/VX_cp_launch.sv)) —
-  `IDLE→PULSE_START→WAIT_BUSY→WAIT_DRAIN`; holds the KMU grant until
-  `busy` falls, so a queue serializes its own launches. `done` fires on the
-  falling edge of `busy`, which makes **the kernel drain itself the
-  barrier** — the property §8.1 depends on.
+  `IDLE→REPLAY→SETTLE→PULSE_START→WAIT_ACK→WAIT_DRAIN`; holds the KMU
+  grant until `busy` falls, so a queue serializes its own launches. The
+  start is confirmed by the KMU's `start_ack`, not by `busy` rising: `busy`
+  also covers DCR writes and memory traffic (a scrub's stack zeroing), so a
+  `busy` seen right after `start` can predate the launch, and a gap before
+  the launch's own busy arrives would retire it unrun. `start_ack` returns
+  through the same register as `busy`, in the cycle the launch first shows
+  in it. After the ack, `done` fires when `busy` is low, which makes **the
+  kernel drain itself the barrier** — the property §8.1 depends on.
 - **DCR proxy** ([`VX_cp_dcr_proxy.sv`](../../hw/rtl/cp/VX_cp_dcr_proxy.sv)) —
   `IDLE→REQ→(WAIT_RSP)→DONE`. Writes complete at `REQ`; reads wait for
   `dcr_rsp_valid`. `CMD_CACHE_FLUSH` re-enters `REQ` once per core,

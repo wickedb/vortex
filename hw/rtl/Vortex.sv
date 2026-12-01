@@ -50,7 +50,9 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
 
     // ctrl/status
     input  wire                             start,
-    output wire                             busy
+    output wire                             busy,
+    // The KMU took `start`; from this cycle `busy` covers the launch.
+    output wire                             start_ack
 );
     // Check clustering configuration
     `STATIC_ASSERT(`IS_POW2(`VX_CFG_NUM_CLUSTERS), ("NUM_CLUSTERS must be a power of 2"));
@@ -91,6 +93,7 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
         .reset      (reset),
         .start      (start),
         .busy       (kmu_busy),
+        .start_ack  (start_ack),
         .dcr_req_valid (dcr_req_valid),
         .dcr_req_rw (dcr_req_rw),
         .dcr_req_addr(dcr_req_addr),

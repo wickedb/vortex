@@ -147,7 +147,8 @@ module VX_firesim_wrap import VX_gpu_pkg::*; #(
         .dcr_rsp_data   (dcr_rsp_data),
 
         .start          (start),
-        .busy           (busy)
+        .busy           (busy),
+        `UNUSED_PIN     (start_ack)
     );
 
 endmodule

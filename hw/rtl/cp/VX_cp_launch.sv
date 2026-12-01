@@ -12,9 +12,17 @@
 //                  into the GPU (authorship; see VX_cp_pkg launch shadow)
 //   SETTLE       : let the last replayed write reach the GPU before start
 //   PULSE_START  : assert `start` for one cycle
-//   WAIT_BUSY    : Vortex pulls `busy` high (kernel started)
+//   WAIT_ACK     : wait for Vortex's `start_ack` (the KMU took the start)
 //   WAIT_DRAIN   : Vortex drops `busy` low (kernel done) → fire `done`,
 //                  go back to IDLE
+//
+// The start is confirmed by `start_ack`, never by `busy` rising: `busy` is
+// the OR of everything in flight (DCR writes, memory traffic such as a
+// scrub's stack zeroing), so a high `busy` seen after `start` may predate
+// the launch, and a one-cycle gap before the launch's own busy arrives would
+// retire a launch that has not run. `start_ack` comes back through the same
+// register as `busy` and in the same cycle the launch first shows in it, so
+// from the ack on, a low `busy` means this launch has drained.
 //
 // The core lets the KMU arbiter grant only while this FSM is idle, so exactly
 // one CPE waits on each `done`.
@@ -36,6 +44,7 @@ module VX_cp_launch
   input  wire [QW-1:0] grant_q,  // the queue granted (launch issuer)
   output logic start,         // pulsed to gpu_if.start (Vortex)
   input  wire  gpu_busy,      // from gpu_if.busy (Vortex)
+  input  wire  gpu_start_ack, // from gpu_if.start_ack (Vortex KMU)
   output logic done,          // back to engine: launch fully drained
   output logic idle,          // no launch held: the KMU arbiter may grant
 
@@ -63,7 +72,7 @@ module VX_cp_launch
     S_REPLAY,
     S_SETTLE,
     S_PULSE_START,
-    S_WAIT_BUSY,
+    S_WAIT_ACK,
     S_WAIT_DRAIN
   } state_e;
 
@@ -102,12 +111,10 @@ module VX_cp_launch
           if (settle == 3'd1) state <= S_PULSE_START;
         end
         S_PULSE_START: begin
-          state <= S_WAIT_BUSY;
+          state <= S_WAIT_ACK;
         end
-        S_WAIT_BUSY: begin
-          // Vortex's busy might rise the next cycle after `start` fires;
-          // we wait for that rising edge.
-          if (gpu_busy) state <= S_WAIT_DRAIN;
+        S_WAIT_ACK: begin
+          if (gpu_start_ack) state <= S_WAIT_DRAIN;
         end
         S_WAIT_DRAIN: begin
           if (!gpu_busy) state <= S_IDLE;

@@ -35,6 +35,8 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     // Kernel dispatch
     input  wire                         start,
     output wire                         busy,
+    // Acknowledges `start`, in the cycle the launch first shows in `busy`.
+    output wire                         start_ack,
 
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     // Delegated draw launch (grid-less start → raster frame kick)
@@ -414,6 +416,19 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     assign kmu_bus_if.dest  = '0;
 
     assign busy = running | raster_start_r;
+
+    // The ack is `start` registered, so it rises in the same cycle as
+    // `running` (or `raster_start_r`): whoever sees the ack together with
+    // `busy` sees this launch's busy, not what was there before it.
+    reg start_ack_r;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            start_ack_r <= 1'b0;
+        end else begin
+            start_ack_r <= start;
+        end
+    end
+    assign start_ack = start_ack_r;
 
 `ifdef DBG_TRACE_PIPELINE
     always @(posedge clk) begin

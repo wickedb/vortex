@@ -340,6 +340,7 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
 
     wire vx_start;
     wire vx_busy;
+    wire vx_start_ack;
 
     VX_cp_gpu_if cp_gpu_if ();
     VX_mem_axi_if #(.ADDR_W(64), .DATA_W(LMEM_DATA_WIDTH), .ID_W(`VX_CP_AXI_TID_WIDTH)) cp_axi_dev  ();
@@ -375,6 +376,7 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
     // The CP is the sole launch + DCR source.
     assign vx_start = cp_gpu_if.start;
     assign cp_gpu_if.busy = vx_busy;
+    assign cp_gpu_if.start_ack = vx_start_ack;
 
     wire                         vx_dcr_req_valid = cp_gpu_if.dcr_req_valid;
     wire                         vx_dcr_req_rw    = cp_gpu_if.dcr_req_rw;
@@ -754,7 +756,8 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
         .dcr_rsp_data   (vx_dcr_rsp_data),
 
         .start          (vx_start),
-        .busy           (vx_busy)
+        .busy           (vx_busy),
+        .start_ack      (vx_start_ack)
     );
 
     // SCOPE //////////////////////////////////////////////////////////////////

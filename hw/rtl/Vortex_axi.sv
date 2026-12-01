@@ -87,7 +87,8 @@ module Vortex_axi import VX_gpu_pkg::*; #(
 
     // ctrl/status
     input  wire                         start,
-    output wire                         busy
+    output wire                         busy,
+    output wire                         start_ack
 );
     localparam DST_LDATAW = `CLOG2(AXI_DATA_WIDTH);
     localparam SRC_LDATAW = `CLOG2(VX_MEM_DATA_WIDTH);
@@ -139,7 +140,8 @@ module Vortex_axi import VX_gpu_pkg::*; #(
         .dcr_rsp_data   (dcr_rsp_data),
 
         .start          (start),
-        .busy           (busy)
+        .busy           (busy),
+        .start_ack      (start_ack)
     );
 
     wire                            mem_req_valid_a [VX_MEM_PORTS];

@@ -51,6 +51,7 @@ module VX_kmu_top import VX_gpu_pkg::*;
         .dcr_req_data  (dcr_req_data),
         .start         (start),
         .busy          (kmu_busy),
+        `UNUSED_PIN    (start_ack),
         .kmu_bus_if    (kmu_bus_if)
     );
 

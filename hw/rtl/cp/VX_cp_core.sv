@@ -434,6 +434,7 @@ module VX_cp_core
     .grant_q        (granted_kmu_q),
     .start          (gpu_if_int.start),
     .gpu_busy       (gpu_if_int.busy),
+    .gpu_start_ack  (gpu_if_int.start_ack),
     .done           (launch_done),
     .idle           (launch_idle),
     .replaying      (launch_replaying),

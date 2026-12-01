@@ -35,19 +35,22 @@ interface VX_cp_gpu_if;
   logic                          dcr_rsp_valid;
   logic [`VX_DCR_DATA_BITS-1:0] dcr_rsp_data;
 
-  // KMU launch
+  // KMU launch. `start_ack` is the KMU's acknowledgement of `start`, raised
+  // in the cycle the launch first shows in `busy`: it tells the CP that the
+  // `busy` it sees from then on is this launch's.
   logic start;
   logic busy;
+  logic start_ack;
 
   modport master (
     output dcr_req_valid, dcr_req_rw, dcr_req_addr, dcr_req_data, dcr_req_issuer,
-    input  dcr_req_ready, dcr_rsp_valid, dcr_rsp_data, busy,
+    input  dcr_req_ready, dcr_rsp_valid, dcr_rsp_data, busy, start_ack,
     output start
   );
 
   modport slave (
     input  dcr_req_valid, dcr_req_rw, dcr_req_addr, dcr_req_data, dcr_req_issuer,
-    output dcr_req_ready, dcr_rsp_valid, dcr_rsp_data, busy,
+    output dcr_req_ready, dcr_rsp_valid, dcr_rsp_data, busy, start_ack,
     input  start
   );
 endinterface : VX_cp_gpu_if

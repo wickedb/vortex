@@ -127,6 +127,7 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
     wire vx_reset;
     wire vx_start;
     wire vx_busy;
+    wire vx_start_ack;
 
     // ---- Final DCR signals delivered to Vortex (legacy ∪ CP) ----
     wire                         dcr_req_valid;
@@ -430,6 +431,7 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
     // stale-readback failure. The drain counters already know when the
     // memory ports owe nothing; include them.
     assign cp_gpu_if.busy          = vx_busy || !mem_idle_all;
+    assign cp_gpu_if.start_ack     = vx_start_ack;
 
     // The CP is the sole launch source.
     assign vx_start = cp_gpu_if.start;
@@ -579,7 +581,8 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
             .dcr_rsp_data	(dcr_rsp_data),
 
             .start          (vx_start),
-            .busy			(vx_busy)
+            .busy			(vx_busy),
+            .start_ack      (vx_start_ack)
         );
 
         // ---- 2:1 arbiter merges Vortex + CP axi_dev ----
@@ -775,7 +778,8 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
             .dcr_rsp_data   (dcr_rsp_data),
 
             .start          (vx_start),
-            .busy           (vx_busy)
+            .busy           (vx_busy),
+            .start_ack      (vx_start_ack)
         );
 
         wire                            fab_req_valid [FAB_NUM_PORTS];

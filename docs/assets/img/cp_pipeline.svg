@@ -111,7 +111,7 @@
   <text x="1114" y="126" class="tt">one instance per CP, not per queue</text>
 
   <rect x="1114" y="138" width="328" height="24" rx="4" class="chip"/>
-  <text x="1124" y="155" class="cm">launch  PULSE_START-WAIT_BUSY-WAIT_DRAIN</text>
+  <text x="1124" y="155" class="cm">launch  PULSE_START-WAIT_ACK-WAIT_DRAIN</text>
   <rect x="1114" y="168" width="328" height="24" rx="4" class="chip"/>
   <text x="1124" y="185" class="cm">dcr     REQ-WAIT_RSP-DONE (x num_cores)</text>
   <rect x="1114" y="198" width="328" height="24" rx="4" class="chip"/>

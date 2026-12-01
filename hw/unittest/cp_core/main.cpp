@@ -204,12 +204,14 @@ static DevSlave g_dev;
 // ============================================================================
 // Synthetic gpu_if model. Always ready; records every DCR request it accepts
 // (and every start, in the same log, as addr 0xFFF); answers a read one cycle
-// later with 0x1000 + addr; pulses busy for a few cycles after start.
+// later with 0x1000 + addr; acks a start the next cycle, together with a
+// busy pulse of a few cycles.
 // ============================================================================
 struct GpuModel {
     struct Req { bool rw; uint32_t addr, data, issuer; };
     std::vector<Req> log;
     int  busy_cnt  = 0;
+    bool ack_pend  = false;
     bool rsp_pend  = false;
     uint32_t rsp_data = 0;
     template <typename T>
@@ -218,10 +220,12 @@ struct GpuModel {
         top->gpu_dcr_rsp_valid = rsp_pend;
         top->gpu_dcr_rsp_data  = rsp_data;
         top->gpu_busy = (busy_cnt > 0);
+        top->gpu_start_ack = ack_pend;
     }
     template <typename T>
     void posedge_update(T* top) {
         rsp_pend = false;
+        ack_pend = top->gpu_start;
         if (top->gpu_dcr_req_valid && top->gpu_dcr_req_ready) {
             log.push_back({bool(top->gpu_dcr_req_rw), uint32_t(top->gpu_dcr_req_addr),
                            uint32_t(top->gpu_dcr_req_data), uint32_t(top->gpu_dcr_req_issuer)});
