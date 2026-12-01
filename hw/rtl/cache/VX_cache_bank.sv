@@ -121,6 +121,9 @@ module VX_cache_bank import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     // A write-through level forwards a denied write for the level below to
     // judge too, so there must be one: a labeled LLC is write-back.
     `STATIC_ASSERT(!(LABEL_ENABLE && IS_LLC && !WRITEBACK), ("labeled lines: a labeled LLC must be write-back"))
+    // The label is judged at S1, so the data array (stD = S0 + PIPE_EX) must
+    // not come before S1.
+    `STATIC_ASSERT(!LABEL_ENABLE || (LATENCY >= 3), ("labeled lines: the bank LATENCY must be >= 3"))
     // A denied write sets the dirty bit but writes no byte, which a per-byte
     // dirty mask would flag as a dirty line with no dirty bytes.
     `STATIC_ASSERT(!(LABEL_ENABLE && DIRTY_BYTES), ("labeled lines do not yet support DIRTY_BYTES"))
@@ -160,9 +163,12 @@ module VX_cache_bank import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         logic                          is_refill; // fill into an already-resident line (sector refill)
         logic [`CS_SECTORS_PER_LINE-1:0] evict_dirty_mask; // per-sector dirty of the evict way
         logic [`CS_TAG_SEL_BITS-1:0]   evict_tag;
-        // Labeled lines: the hit way's label (what an interior level forwards)
-        // and whether the predicate denied this request against it (the
-        // verdict, counted whether or not it is enforced).
+        // Labeled lines: the hit way's stored label, selected at S0 and judged
+        // at S1; then what the response carries (the label an interior level
+        // forwards, or the contributor mask at the edge with taint) and
+        // whether the predicate denied this request (the verdict, counted
+        // whether or not it is enforced). The last two are filled at S1.
+        logic [`UP(LABEL_W)-1:0]       hit_label;
         logic                          label_deny;
         logic [`UP(MEM_RSP_ATTR_WIDTH)-1:0] label;
         logic [MSHR_ADDR_WIDTH-1:0]    mshr_previd;
@@ -170,7 +176,6 @@ module VX_cache_bank import VX_gpu_pkg::*, VX_sec_pkg::*; #(
 
     typedef struct packed {            // data-array drive (S0 -> stD)
         req_t                          req;
-        logic                          label_deny;  // an enforced deny: the write never reaches the array
         logic [`CS_WORD_WIDTH-1:0]     wdata;
         logic [NUM_WAYS-1:0]           tag_matches;
     } data_t;
@@ -667,99 +672,28 @@ module VX_cache_bank import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     );
 
     // ========================================================================
-    // Labeled lines: the delivery-side check (S0)
+    // Labeled lines, S0: select the hit way's label
     //
-    // Every way's label is judged in parallel with the tag compare, by the SAME
-    // predicate the memory-port checker evaluates (VX_sec_pkg), against the
-    // requester's owner (a replay carries it through the MSHR) and the live
-    // epoch of the label's owner. The compare only selects among the verdicts,
-    // so this adds one AND-OR after it. Writes are judged at every labeled
-    // level; reads only at the edge (the shared level serving private L1s).
+    // The label store is read beside the tag store; the tag compare selects
+    // the hit way's label with one AND-OR, as it selects the hit index. The
+    // label is judged at S1 (below), off the tag-compare path: its first
+    // consumer, the data array at stD, is a further PIPE_EX-1 stages on.
     // ========================================================================
-    //
-    // Confinement by taint (VX_CFG_CHECKER_TAINT_ENABLE): a write is allowed
-    // only into a granule whose owners cover the writer's taint (one AND per
-    // way, in parallel with today's term). At the edge, a delivered read
-    // answers with its contributor mask instead of the label: the socket ORs
-    // it into the core's taint. A denied read contributes nothing.
-    // ========================================================================
-    wire label_deny_st0;
-    wire [`UP(MEM_RSP_ATTR_WIDTH)-1:0] label_hit_st0;
-    if (LABEL_ENABLE) begin : g_label_check
-        wire [MEM_OWNER_WIDTH-1:0] req_owner_st0 = st0.req.attr[MEM_ATTR_OWNER_OFFS +: MEM_OWNER_WIDTH];
-    `ifdef VX_CFG_CHECKER_ENABLE
-        wire req_fetch_st0 = st0.req.attr[MEM_ATTR_FETCH_OFFS];
-        wire [MEM_CORE_WIDTH-1:0] req_core_st0 = st0.req.attr[MEM_ATTR_CORE_OFFS +: MEM_CORE_WIDTH];
-    `else
-        wire req_fetch_st0 = 1'b0;
-        wire req_core_st0  = 1'b0;
-    `endif
-        wire [NUM_WAYS-1:0] allow_w;
-        wire [NUM_WAYS-1:0][CHK_LABEL_W-1:0] hit_label_w;
-        // T12: a stack line is judged by the slice rule, not by its label.
-        wire [63:0] line_byte_addr_st0 = 64'(`CS_BANK_TO_FULL_ADDR(st0.req.addr, BANK_ID));
-        wire stack_st0    = chk_in_stack(line_byte_addr_st0);
-        wire stack_ok_st0 = chk_stack_allow(line_byte_addr_st0, 32'(req_core_st0), req_fetch_st0);
-    `ifdef VX_CFG_CHECKER_TAINT_ENABLE
-        wire [CHK_TENANTS-1:0] req_taint_st0 = st0.req.attr[MEM_ATTR_TAINT_OFFS +: CHK_TENANTS];
-        wire [NUM_WAYS-1:0][CHK_TENANTS-1:0] hit_contrib_w;
-    `endif
-        for (genvar i = 0; i < NUM_WAYS; ++i) begin : g_way
-            chk_label_t lbl;
-            assign lbl = chk_label_t'(read_label_st0[i]);
-            wire [CHK_EPOCH_W-1:0] owner_epoch = chk_owner_epoch(lbl.owners, label_epochs);
-        `ifdef VX_CFG_CHECKER_TAINT_ENABLE
-            wire covers = ~st0.req.rw || chk_covers(lbl, req_taint_st0);
-            // Read-only: a write response carries no contributor.
-            assign hit_contrib_w[i] = (tag_matches_st0[i] && ~st0.req.rw && allow_w[i] && ~stack_st0)
-                                    ? chk_contrib(lbl, req_owner_st0) : '0;
-        `else
-            wire covers = 1'b1;
-        `endif
-            assign allow_w[i] = stack_st0 ? stack_ok_st0
-                              : (covers && chk_authorize_label(lbl, req_owner_st0, st0.req.rw, req_fetch_st0, owner_epoch));
-            assign hit_label_w[i] = tag_matches_st0[i] ? read_label_st0[i] : '0;
-        end
-        wire judged = st0.req.rw || (LABEL_EDGE != 0);
-        assign label_deny_st0 = do_lookup_st0 && judged && (| (tag_matches_st0 & ~allow_w));
+    wire [`UP(LABEL_W)-1:0] hit_label_st0;
+    if (LABEL_ENABLE) begin : g_label_sel
         // tag_matches is one-hot, so OR-reducing the masked labels selects the hit way's.
-        reg [CHK_LABEL_W-1:0] hit_label_or;
+        reg [LABEL_W-1:0] hit_label_or;
         always @(*) begin
             hit_label_or = '0;
             for (int i = 0; i < NUM_WAYS; ++i) begin
-                hit_label_or |= hit_label_w[i];
+                hit_label_or |= tag_matches_st0[i] ? read_label_st0[i] : '0;
             end
         end
-    `ifdef VX_CFG_CHECKER_TAINT_ENABLE
-        if (LABEL_EDGE != 0) begin : g_edge_contrib
-            // Above the edge the response attr is the contributor mask.
-            reg [CHK_TENANTS-1:0] hit_contrib_or;
-            always @(*) begin
-                hit_contrib_or = '0;
-                for (int i = 0; i < NUM_WAYS; ++i) begin
-                    hit_contrib_or |= hit_contrib_w[i];
-                end
-            end
-            assign label_hit_st0 = `UP(MEM_RSP_ATTR_WIDTH)'(hit_contrib_or);
-            `UNUSED_VAR (hit_label_or)
-        end else begin : g_interior_label
-            assign label_hit_st0 = `UP(MEM_RSP_ATTR_WIDTH)'(hit_label_or);
-            `UNUSED_VAR (hit_contrib_w)
-        end
-    `else
-        assign label_hit_st0 = `UP(MEM_RSP_ATTR_WIDTH)'(hit_label_or);
-    `endif
-    end else begin : g_no_label_check
-        `UNUSED_VAR ({read_label_st0, label_epochs})
-        assign label_deny_st0 = 1'b0;
-        assign label_hit_st0  = '0;
+        assign hit_label_st0 = hit_label_or;
+    end else begin : g_no_label_sel
+        `UNUSED_VAR (read_label_st0)
+        assign hit_label_st0 = '0;
     end
-    // What a deny does: under enforcement a denied write never reaches the
-    // data array (stD), and a denied read is answered with poison (at the
-    // edge). Without it the verdict is only counted, as at the port. The dirty
-    // bit stays ungated, off the tag-to-LUTRAM write-enable arc, so a denied
-    // write costs one benign writeback of unchanged bytes.
-    wire label_block_st0 = label_deny_st0 && (LABEL_ENFORCE != 0);
 
     VX_onehot_encoder #(
         .N (NUM_WAYS)
@@ -795,10 +729,8 @@ module VX_cache_bank import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         lk_st0.is_dirty     = evict_dirty_st0;
         lk_st0.is_refill    = st0.req.is_fill && line_present_any_st0;
         lk_st0.evict_dirty_mask = evict_dirty_mask_st0;
-        // A demoted hit is judged on its in-order replay, not here, so a denied
-        // write is counted once.
-        lk_st0.label_deny   = label_deny_st0 && ~creq_hit_order_hazard_st0;
-        lk_st0.label        = label_hit_st0;
+        // Judged at S1 (label_deny, label are filled there).
+        lk_st0.hit_label    = hit_label_st0;
         lk_st0.evict_tag    = evict_tag_st0;
         lk_st0.mshr_previd  = mshr_previd;
         lk_st0.mshr_pending = mshr_pending_raw && ~is_amo_fwd_st0;
@@ -825,7 +757,6 @@ module VX_cache_bank import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         dat_in = st0;
         dat_in.req.way_idx = evict_way_st0;
         dat_in.tag_matches = tag_matches_st0 & {NUM_WAYS{~creq_hit_order_hazard_st0}};
-        dat_in.label_deny = label_block_st0 && ~creq_hit_order_hazard_st0;
     end
 
     // commit path: the request (with the resolved hit/victim way and MSHR id)
@@ -860,6 +791,78 @@ module VX_cache_bank import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         .data_out (st1)
     );
 
+    // ========================================================================
+    // Labeled lines: the delivery-side check (S1)
+    //
+    // The hit way's label, selected at S0, is judged by the SAME predicate the
+    // memory-port checker evaluates (VX_sec_pkg), against the requester's
+    // owner (a replay carries it through the MSHR) and the live epoch of the
+    // label's owner. Writes are judged at every labeled level; reads only at
+    // the edge (the shared level serving private L1s). Judging at S1 keeps the
+    // predicate off the S0 tag-compare path; nothing at S1 consumes the
+    // verdict, and an epoch read a cycle later only moves forward, which can
+    // only turn an allow into a deny. A demoted hit (is_hit clear) is judged on
+    // its in-order replay, so a denied write is counted once.
+    //
+    // Confinement by taint (VX_CFG_CHECKER_TAINT_ENABLE): a write is allowed
+    // only into a granule whose owners cover the writer's taint. At the edge,
+    // a delivered read answers with its contributor mask instead of the
+    // label: the socket ORs it into the core's taint. A denied read
+    // contributes nothing.
+    // ========================================================================
+    wire label_deny_st1;
+    wire [`UP(MEM_RSP_ATTR_WIDTH)-1:0] label_rsp_st1;
+    if (LABEL_ENABLE) begin : g_label_check
+        wire [MEM_OWNER_WIDTH-1:0] req_owner_st1 = st1.req.attr[MEM_ATTR_OWNER_OFFS +: MEM_OWNER_WIDTH];
+    `ifdef VX_CFG_CHECKER_ENABLE
+        wire req_fetch_st1 = st1.req.attr[MEM_ATTR_FETCH_OFFS];
+        wire [MEM_CORE_WIDTH-1:0] req_core_st1 = st1.req.attr[MEM_ATTR_CORE_OFFS +: MEM_CORE_WIDTH];
+    `else
+        wire req_fetch_st1 = 1'b0;
+        wire req_core_st1  = 1'b0;
+    `endif
+        chk_label_t lbl;
+        assign lbl = chk_label_t'(st1.lk.hit_label);
+        wire [CHK_EPOCH_W-1:0] owner_epoch = chk_owner_epoch(lbl.owners, label_epochs);
+        // T12: a stack line is judged by the slice rule, not by its label.
+        wire [63:0] line_byte_addr_st1 = 64'(`CS_BANK_TO_FULL_ADDR(st1.req.addr, BANK_ID));
+        wire stack_st1    = chk_in_stack(line_byte_addr_st1);
+        wire stack_ok_st1 = chk_stack_allow(line_byte_addr_st1, 32'(req_core_st1), req_fetch_st1);
+    `ifdef VX_CFG_CHECKER_TAINT_ENABLE
+        wire [CHK_TENANTS-1:0] req_taint_st1 = st1.req.attr[MEM_ATTR_TAINT_OFFS +: CHK_TENANTS];
+        wire covers = ~st1.req.rw || chk_covers(lbl, req_taint_st1);
+    `else
+        wire covers = 1'b1;
+    `endif
+        wire allow = stack_st1 ? stack_ok_st1
+                   : (covers && chk_authorize_label(lbl, req_owner_st1, st1.req.rw, req_fetch_st1, owner_epoch));
+        wire judged = st1.req.rw || (LABEL_EDGE != 0);
+        assign label_deny_st1 = do_lookup_st1 && judged && st1.lk.is_hit && ~allow;
+    `ifdef VX_CFG_CHECKER_TAINT_ENABLE
+        if (LABEL_EDGE != 0) begin : g_edge_contrib
+            // Above the edge the response attr is the contributor mask
+            // (read-only: a write response carries no contributor).
+            assign label_rsp_st1 = `UP(MEM_RSP_ATTR_WIDTH)'((st1.lk.is_hit && ~st1.req.rw && allow && ~stack_st1)
+                                                           ? chk_contrib(lbl, req_owner_st1) : '0);
+        end else begin : g_interior_label
+            assign label_rsp_st1 = `UP(MEM_RSP_ATTR_WIDTH)'(st1.lk.hit_label);
+        end
+    `else
+        assign label_rsp_st1 = `UP(MEM_RSP_ATTR_WIDTH)'(st1.lk.hit_label);
+    `endif
+    end else begin : g_no_label_check
+        `UNUSED_VAR (label_epochs)
+        assign label_deny_st1 = 1'b0;
+        assign label_rsp_st1  = '0;
+    end
+
+    commit_t cmt_st1;
+    always @(*) begin
+        cmt_st1 = st1;
+        cmt_st1.lk.label_deny = label_deny_st1;
+        cmt_st1.lk.label      = label_rsp_st1;
+    end
+
     VX_pipe_register #(
         .DATAW  ($bits(commit_t)),
         .RESETW (1),
@@ -868,9 +871,33 @@ module VX_cache_bank import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         .clk      (clk),
         .reset    (reset),
         .enable   (~pipe_stall),
-        .data_in  (st1),
+        .data_in  (cmt_st1),
         .data_out (stC)
     );
+
+    // What a deny does: under enforcement a denied write never reaches the
+    // data array (stD), and a denied read is answered with poison (at the
+    // edge). Without it the verdict is only counted, as at the port. The dirty
+    // bit stays ungated, off the tag-to-LUTRAM write-enable arc, so a denied
+    // write costs one benign writeback of unchanged bytes. The S1 verdict
+    // reaches stD (S0 + PIPE_EX) through PIPE_EX-1 registers, alongside the
+    // request in reg_dat.
+    wire label_block_std;
+    if (LABEL_ENABLE && LABEL_ENFORCE != 0) begin : g_label_block
+        VX_pipe_register #(
+            .DATAW  (1),
+            .RESETW (1),
+            .DEPTH  (PIPE_EX - 1)
+        ) reg_deny (
+            .clk      (clk),
+            .reset    (reset),
+            .enable   (~pipe_stall),
+            .data_in  (label_deny_st1),
+            .data_out (label_block_std)
+        );
+    end else begin : g_no_label_block
+        assign label_block_std = 1'b0;
+    end
 
     // a passthru-AMO replay carries its result word instead of an installed
     // line, so it counts as a hit at the commit stage. The AMO commit signals
@@ -916,7 +943,7 @@ module VX_cache_bank import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         .fill         (do_fill_std && ~stD.req.is_passthru_fill && ~pipe_stall),
         .flush        (do_flush_std && ~pipe_stall),
         .read         (do_read_std && ~pipe_stall),
-        .write        (do_write_std && ~stD.label_deny && ~pipe_stall),
+        .write        (do_write_std && ~label_block_std && ~pipe_stall),
         .evict_way    (stD.req.way_idx),
         .tag_matches  (stD.tag_matches),
         .line_idx     (stD.req.addr[`CS_LINE_SEL_BITS-1:0]),
