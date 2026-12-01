@@ -771,8 +771,14 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     //      old stack can land after them, and they pass the slice rule because
     //      the slice is this core's. Writes draw no response.
     // Then the beat goes through; the socket's taint clears and the tenant
-    // loads on it (below). The previous kernel has drained (one kernel at a
-    // time), so nothing competes.
+    // loads on it (below).
+    //
+    // The scrub starts only once the core is idle (its busy low). The
+    // launcher runs one kernel at a time, so the previous kernel has
+    // normally drained by now; the socket does not rely on it. A scrub under
+    // live warps would zero their registers and stack mid-flight, and the old
+    // tenant could run on beside the new one, so the core's own busy is the
+    // condition, not the launch order upstream.
     //
     // A tenant change is any beat whose tenant differs from the core's, not
     // only a beat of a new ctx_id: ctx_id is 8 bits and counts every launch,
@@ -785,6 +791,9 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // local memory are not cleared by reset in synthesis, and the host may
     // reset the device between two tenants' kernels.
     ///////////////////////////////////////////////////////////////////////////
+    // Declared ahead of the scrub, which waits on it; driven by the cores below.
+    wire [`VX_CFG_SOCKET_SIZE-1:0] per_core_busy;
+
 `ifdef VX_CFG_CHECKER_ENABLE
     // A refusal at elaboration (STATIC_ASSERT fires only in simulation).
     // SOCKET_ID is global across clusters, so with one core per socket it is
@@ -822,6 +831,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 `endif
     wire needs_scrub = !scrubbed_r && (new_tenant || (new_kernel && scrub_kmu_req.clean));
     wire start_scrub = init_pending_r || needs_scrub;
+    // A needed scrub (and so the beat behind it) waits for the core to drain.
+    wire core_idle   = ~(|per_core_busy);
 
     typedef enum logic [1:0] { SC_IDLE, SC_CORE, SC_STACK } sc_state_e;
     sc_state_e sc_state;
@@ -841,7 +852,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             init_pending_r    <= 1'b1;
         end else begin
             case (sc_state)
-                SC_IDLE:  if (start_scrub) begin
+                SC_IDLE:  if (start_scrub && core_idle) begin
                               sc_state       <= SC_CORE;
                               init_pending_r <= 1'b0;
                           end
@@ -877,7 +888,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             sc_cycles <= '0;
         end else begin
             sc_cycles <= sc_cycles + 1;
-            if (sc_state == SC_IDLE && start_scrub) begin
+            if (sc_state == SC_IDLE && start_scrub && core_idle) begin
                 sc_start <= sc_cycles;
                 $display("SCRUB[%s]: start reset=%0d ctx=%0d clean=%0d new_tenant=%0d",
                          INSTANCE_ID, init_pending_r, scrub_kmu_req.ctx_id, scrub_kmu_req.clean, new_tenant);
@@ -1128,7 +1139,6 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
 
     ///////////////////////////////////////////////////////////////////////////
 
-    wire [`VX_CFG_SOCKET_SIZE-1:0] per_core_busy;
 `ifdef EXT_GFX_ANY_ENABLE
     // Core flush requests fan out to the socket-local gfx caches (tcache,
     // rtcache) and up to the cluster (rcache, ocache); each leg's done is
