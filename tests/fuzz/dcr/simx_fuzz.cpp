@@ -167,6 +167,7 @@ static std::string compare(Model& ref, Impl& impl, const std::vector<uint64_t>& 
         }
       }
   Counters c = impl.counters();
+  c.leave_granules = ref.counters().leave_granules;   // not an implementation counter
   if (!(c == ref.counters())) {
     g_sig = "counters:" + counter_diff(ref.counters(), c);
     return "counters: model {" + counters_str(ref.counters()) + "} impl {" + counters_str(c) + "}";

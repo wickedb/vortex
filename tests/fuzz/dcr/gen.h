@@ -33,7 +33,7 @@ enum Act : int {
   H_BAD_GRANTEE, H_GRANTEE_ANY, H_GRANT_SELF, H_CONFINED_NO_GRANT, H_BAD_JOINT,
   H_LEAVE_OTHER, H_LEAVE_NONOWNER, H_LEAVE_LAST, H_LEAVE_UNCLAIMED,
   H_REVOKE_OWNER, H_UNUSED_OFFSET, H_ZERO_SIZE, H_UNALIGNED, H_STRADDLE,
-  H_BIG_RANGE, H_COMMIT_VALUE0, H_EPOCH_WIDE, A_MINIMAL_STAGE,
+  H_BIG_RANGE, H_COMMIT_VALUE0, H_EPOCH_WIDE, H_PAST_4G, A_MINIMAL_STAGE,
   ACT_COUNT
 };
 
@@ -49,7 +49,7 @@ inline const char* act_name(int a) {
     "leave by last owner", "leave of unclaimed range", "REVOKE_OWNER write",
     "unused window offset", "zero-size range", "unaligned range",
     "range straddling granules", "large range", "COMMIT with value 0",
-    "epoch value >= 2^16", "claim/grant staging only some registers",
+    "epoch value >= 2^16", "range past 4 GB", "claim/grant staging only some registers",
   };
   static_assert(sizeof(n) / sizeof(n[0]) == ACT_COUNT, "act names");
   return n[a];
@@ -116,6 +116,11 @@ public:
     std::vector<uint64_t> v;
     for (uint32_t gi = g_.win_first - 1; gi <= g_.win_first + g_.win_granules; ++gi)
       v.push_back((uint64_t(gi) << g_.buf_log2) + ((rng_() % (1u << g_.buf_log2)) & ~63ull));
+    // The top of the 32-bit space (below the stack slices) and granule 1,
+    // where a range that wraps past 4 GB would land.
+    v.push_back(0xFFE00000ull + ((rng_() % 0x100000u) & ~63ull));
+    v.push_back(0xFFF00000ull + ((rng_() % 0x80000u) & ~63ull));
+    v.push_back(0x00100000ull + ((rng_() % 0x100000u) & ~63ull));
     return v;
   }
 
@@ -332,6 +337,14 @@ private:
     }
     case H_COMMIT_VALUE0:
       v = stage_all(t, base, size, t, perms(), 0, epoch_near(cur), grantee, 0, 0); commit(v, t, 0); break;
+    case H_PAST_4G: {   // base in the top granules, end past 2^32
+      uint32_t b = 0xFFE00000u + uint32_t(rng_() % 0x100000u) + (coin(0.5) ? 0x100000u : 0);
+      uint32_t sz = (coin(0.5) ? 0x200000u : 0x100000u) + uint32_t(rng_() % 0x300000u);
+      if (coin(0.2)) { b = 0x00080000u; sz = 0xFFFFFFFFu; }   // whole space, 4097 granules
+      v = stage_all(t, b, sz, t, perms(), 0, epoch_near(cur), grantee, 0, 0);
+      if (coin(0.7)) commit(v, t); else v.push_back({R_BUF_LEAVE, t, t, 0});
+      break;
+    }
     case A_MINIMAL_STAGE: {   // whatever was never staged keeps its reset value
       std::vector<Write> all = stage_all(t, base, size, t, perms(), coin(0.5) ? perms() : 0,
                                          epoch_near(cur), grantee, 0, coin(0.3));

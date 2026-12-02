@@ -1,5 +1,8 @@
 // Reproducer: a single claim covering two granules that index the same
 // header-store entry displaces its own earlier granule (SimX, small store).
+// Before the F1 fix: claims=1, aliased=0, and granule 16 is open to tenant 0.
+// After it: the claim is refused whole (aliased=1, claims=0); the granules
+// stay unclaimed, as for any refused claim.
 #include <mem_checker.h>
 #include <VX_types.h>
 #include <cstdio>

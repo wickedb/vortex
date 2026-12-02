@@ -88,6 +88,7 @@ struct Counters {
   uint64_t epoch_bumps = 0;       // EPOCH writes applied
   uint64_t leaves = 0;
   uint64_t leaves_refused = 0;
+  uint64_t leave_granules = 0;    // granules applied leaves rewrote (R1 mapping)
   bool operator==(const Counters& o) const {
     return std::memcmp(this, &o, sizeof(*this)) == 0;
   }
@@ -98,7 +99,7 @@ enum Rule : int {
   // commit outcomes
   C_FOREIGN_D2, C_ZERO_SIZE, C_INVALID_JOINT, C_GRANT_WITH_JOINT,
   C_GRANT_BAD_GRANTEE, C_S1_CLAIMED_OTHER, C_T6_OWNERSET_CHANGE, C_ALIAS,
-  C_OK_CLAIM, C_OK_REGRANT, C_OK_MIXED, C_OK_WITH_GRANT, C_OK_CONFINED,
+  C_SELF_ALIAS, C_OK_CLAIM, C_OK_REGRANT, C_OK_MIXED, C_OK_WITH_GRANT, C_OK_CONFINED,
   C_CONFINED_DROPPED, C_UNALIGNED, C_JOINT_OK, C_GRANT_SELF,
   // leave outcomes
   L_NOT_ISSUER, L_UNCLAIMED, L_NOT_OWNER, L_LAST_OWNER, L_ZERO_SIZE, L_OK,
@@ -119,7 +120,7 @@ inline const char* rule_name(int r) {
     "commit: joint bits naming no tenant ignored", "commit: grant with BUF_JOINT refused",
     "commit: grant to invalid grantee refused", "commit: claimed by other refused (S1)",
     "commit: owner-set change refused (T6)", "commit: header-store alias refused",
-    "commit: fresh claim installed", "commit: sole-owner re-commit (S4)",
+    "commit: span > store entries refused (F1)", "commit: fresh claim installed", "commit: sole-owner re-commit (S4)",
     "commit: claim+re-commit mixed range", "commit: installed with grant",
     "commit: installed confined grant", "commit: confined bit dropped (no grant)",
     "commit: unaligned counted", "commit: joint claim installed",
@@ -150,7 +151,18 @@ enum Literal : uint32_t {
   LIT_G9 = 1u << 9,   // staged BUF_EPOCH resets to 0
 };
 
+// Known RTL deviations (findings R1, R2, ... in the report). The RTL harness
+// can tell the model to reproduce one, so fuzzing carries on past a reported
+// finding instead of hitting it on every sequence. Never set for SimX.
+enum RtlCompat : uint32_t {
+  RTL_GRANTEE_TRUNC = 1u << 2,   // R2: BUF_GRANTEE is kept mod 2^3, never refused
+  RTL_EPOCH16       = 1u << 3,   // R3: epochs and grant epochs are kept mod 2^16
+  RTL_WRAP32        = 1u << 4,   // R4: a range's end is computed mod 2^32 and wraps
+  RTL_LEAVE_CNT     = 1u << 5,   // R5: leaves_refused may under-count (harness only)
+};
+
 struct Config {
+  uint32_t rtl = 0;
   uint32_t literal = 0;
   uint32_t tenants = 8;
   uint32_t buf_log2 = 20;
@@ -233,8 +245,19 @@ public:
   bool range(const Staging& s, uint64_t* first, uint64_t* last) const {
     if (s.size == 0) return false;
     *first = uint64_t(s.base) >> cfg_.buf_log2;
-    *last  = (uint64_t(s.base) + s.size - 1) >> cfg_.buf_log2;
+    uint64_t end = uint64_t(s.base) + s.size - 1;
+    if (cfg_.rtl & RTL_WRAP32) end &= 0xFFFFFFFFull;
+    *last  = end >> cfg_.buf_log2;
     return true;
+  }
+  // The granules of [first, last], wrapping through the top of the 32-bit
+  // granule space when last < first (only under RTL_WRAP32).
+  std::vector<uint64_t> granules(uint64_t first, uint64_t last) const {
+    std::vector<uint64_t> v;
+    const uint64_t top = (uint64_t(1) << (32 - cfg_.buf_log2)) - 1;
+    if (last >= first) { for (uint64_t g = first; g <= last; ++g) v.push_back(g); }
+    else { for (uint64_t g = first; g <= top; ++g) v.push_back(g); for (uint64_t g = 0; g <= last; ++g) v.push_back(g); }
+    return v;
   }
 
   const Staging& staging(uint32_t t) const { return stage_[t]; }
@@ -266,17 +289,27 @@ private:
     // the invariant it protects: a grant only when the owner set is {issuer}.
     // BUF_JOINT = {issuer} or naming only non-tenants is therefore accepted.
     if (grant && (lit(LIT_G4) ? s.joint != 0 : owners != ownerbit) && !mut(MUT_NONSOLE_GRANT)) { ++cnt_.rejected; return hit(C_GRANT_WITH_JOINT); }
-    if (grant && s.grantee >= cfg_.tenants) { ++cnt_.rejected; return hit(C_GRANT_BAD_GRANTEE); }
+    const uint32_t grantee = (cfg_.rtl & RTL_GRANTEE_TRUNC) ? (s.grantee & (cfg_.tenants - 1)) : s.grantee;
+    if (grant && grantee >= cfg_.tenants) { ++cnt_.rejected; return hit(C_GRANT_BAD_GRANTEE); }
     // SPEC-GAP(8): alignment is counted once the commit passes authorship and
     // the grant checks, whether or not the granule checks then refuse it.
     const bool unaligned = (s.base & gmask()) || (s.size & gmask());
     if (unaligned && !lit(LIT_G8)) { ++cnt_.unaligned; hit(C_UNALIGNED); }
 
+    // F1 (found by this fuzzer, fixed on dcr-fuzz): a claim spanning more
+    // granules than the header store has entries would alias with itself;
+    // refused whole as an alias, before the per-granule checks.
+    const bool wrapped = last < first;   // RTL_WRAP32 only; the RTL's span test sees a huge span
+    if ((wrapped && cfg_.header_entries) || (!wrapped && last - first + 1 > entries())) {
+      ++cnt_.aliased; return hit(C_SELF_ALIAS);
+    }
+    const std::vector<uint64_t> span = granules(first, last);
+
     // Check every granule before writing any (all or nothing).
     bool any_claim = false, any_regrant = false;
     int refuse = -1;
     std::vector<uint64_t> ok_granules;
-    for (uint64_t g = first; g <= last; ++g) {
+    for (uint64_t g : span) {
       const Header h = header(g);
       int why = -1;
       if (h.owners == 0) {
@@ -301,8 +334,8 @@ private:
     nh.perms = s.perms & PERM_ALL;
     if (grant) {
       nh.grant_perms = gperms;
-      nh.grantee = s.grantee;
-      nh.grant_epoch = s.epoch;
+      nh.grantee = grantee;
+      nh.grant_epoch = (cfg_.rtl & RTL_EPOCH16) ? (s.epoch & 0xFFFF) : s.epoch;
       nh.confined = s.confined != 0;   // SPEC-GAP(6): any non-zero value
     }
     for (uint64_t g : ok_granules) {
@@ -314,7 +347,7 @@ private:
     ++cnt_.claims;
     if (unaligned && lit(LIT_G8)) { ++cnt_.unaligned; hit(C_UNALIGNED); }
     if (refuse >= 0) hit(refuse);   // mutant partial install still notes the rule
-    if (grant && s.grantee == issuer) hit(C_GRANT_SELF);
+    if (grant && grantee == issuer) hit(C_GRANT_SELF);
     if (!grant && s.confined) hit(C_CONFINED_DROPPED);
     if (grant) hit(nh.confined ? C_OK_CONFINED : C_OK_WITH_GRANT);
     if (s.joint & ~ownerbit) hit(C_JOINT_OK);
@@ -331,7 +364,8 @@ private:
       return hit(L_ZERO_SIZE);
     }
     const uint32_t me = 1u << issuer;
-    for (uint64_t g = first; g <= last; ++g) {
+    const std::vector<uint64_t> span = granules(first, last);
+    for (uint64_t g : span) {
       const Header h = header(g);
       int why = -1;
       if (h.owners == 0) why = L_UNCLAIMED;
@@ -339,12 +373,13 @@ private:
       else if (h.owners == me) why = L_LAST_OWNER;
       if (why >= 0) { ++cnt_.leaves_refused; return hit(why); }
     }
-    for (uint64_t g = first; g <= last; ++g) hdr_[g].owners &= ~me;
+    for (uint64_t g : span) { hdr_[g].owners &= ~me; ++cnt_.leave_granules; }
     ++cnt_.leaves;
     return hit(L_OK);
   }
 
   int set_epoch(uint32_t issuer, uint32_t v) {
+    if (cfg_.rtl & RTL_EPOCH16) v &= 0xFFFF;
     const uint32_t cur = epoch_[issuer];
     if (v > cur || (mut(MUT_EPOCH_NONMONO) && v != cur)) {
       int r = v > cur ? E_UP : E_DOWN;
@@ -354,11 +389,13 @@ private:
   }
 
   uint64_t gmask() const { return (uint64_t(1) << cfg_.buf_log2) - 1; }
-  uint64_t entry(uint64_t g) const {
-    return cfg_.header_entries ? (g & (cfg_.header_entries - 1)) : g;
+  // The store: direct-mapped and tagged, header_entries entries, or (0) one
+  // per granule of the 32-bit address space.
+  uint64_t entries() const {
+    return cfg_.header_entries ? cfg_.header_entries : (uint64_t(1) << (32 - cfg_.buf_log2));
   }
+  uint64_t entry(uint64_t g) const { return g & (entries() - 1); }
   bool alias(uint64_t g) const {
-    if (!cfg_.header_entries) return false;
     auto it = tag_.find(entry(g));
     return it != tag_.end() && it->second != g;
   }
