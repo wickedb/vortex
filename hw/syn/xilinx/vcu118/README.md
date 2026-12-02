@@ -1,0 +1,88 @@
+# VCU118 proof-of-concept flow
+
+Runs Vortex with the memory checker on a Xilinx VCU118 (XCVU9P), driven
+over JTAG. There is no PCIe, no XRT and no host driver. The goal is a
+functional demonstration and post-route area/timing on the board's
+device, not performance.
+
+**Nothing under `hw/rtl` changes.** `Vortex_axi` is used as is. Everything
+in this directory is board harness.
+
+## Pieces
+
+| File | What |
+|---|---|
+| `vx_vcu118_ctrl.sv` | AXI-Lite registers that drive `Vortex_axi` the way `sim/rtlsim/processor.cpp` does: one-cycle DCR write/read pulses with the issuer (tenant), a one-cycle `start`, `busy`/`start_ack`, a run timer, a DCR-write count |
+| `vx_vcu118_core.sv`, `Vortex_vcu118.v` | `Vortex_axi` + the bridge; the Verilog top the block design references |
+| `project.tcl`, `vcu118.xdc` | Block design and build: `clk_wiz` (250 MHz board clock → 100 MHz), `proc_sys_reset` on CPU_RESET, a JTAG-to-AXI master, SmartConnect, three block-RAM windows, `busy` on GPIO_LED_0 |
+| `tb/tb_main.cpp` | Verilator testbench: the same memory windows and the JTAG host, through the bridge only. Executes host scripts |
+| `host/vx_host.tcl` | Board host: executes the same host scripts over JTAG-to-AXI in Vivado's hardware manager |
+| `host/vxh_kernel.py` | Emits a host script for a bare-metal kernel (the `sim/rtlsim/main.cpp` sequence) |
+
+## Memory map
+
+Vortex's default map, so images built for rtlsim run unmodified:
+
+| Window | Base | Default size | Holds |
+|---|---|---|---|
+| LOW | `0x00000000` | 1 MB (`LOW_KB`) | IO page (COUT ring, exit code at `0x8348`), user buffers from `0x10000` |
+| CODE | `0x80000000` | 2 MB (`CODE_KB`) | kernel image at STARTUP_ADDR, its data and bss |
+| STACK | `4 GB − STACK_KB` | 512 KB (`STACK_KB`) | per-thread stacks below `0xFFFF0000` (2 cores × 4 warps × 4 threads × 8 KB) |
+| control | `0x44A00000` | 64 KB | `vx_vcu118_ctrl` registers: **host only**, excluded from Vortex's address space |
+
+## Host scripts (`.vxh`)
+
+One op per line, `#` comments, numbers in C syntax. The testbench and the
+board host implement the same ops; `tb/tb_main.cpp` is the reference.
+
+```
+reset 1|0               hold / release Vortex (CTRL.vx_reset)
+load ADDR FILE          binary into device memory
+zero ADDR LEN | w32 ADDR VAL
+coutinit                clear the COUT ring indices
+dcrw ADDR VAL [ISSUER]  DCR write through the bridge
+dcrr ADDR TAG [EXPECT]  DCR read through the bridge
+start                   launch
+waitidle [MAXCYC]       poll busy, drain COUT
+flush NCORES            cache-flush DCR reads
+expect32 ADDR VAL | exitcode [EXPECT] | dump ADDR LEN FILE | print TEXT | wait N
+```
+
+## Use
+
+From the configured build tree (`<build>/hw/syn/xilinx/vcu118`), with
+`VORTEX_HOME` and `XILINX_VIVADO` set:
+
+```
+make lint                               # Verilator lint, harness + Vortex
+make tbsim                              # build the testbench
+make tbrun KERNEL=vecadd                # vecadd.bin -> vecadd.vxh -> testbench
+make bd KERNEL=vecadd                   # block design, validated (no licence needed)
+make build KERNEL=vecadd                # bitstream: needs the xcvu9p licence
+make board-run KERNEL=vecadd            # program the board and run vecadd.vxh
+```
+
+`make build BOARD=0 DEVICE=<part>` builds the same block design on another
+part, without board pins, through routing. Use it only to check the flow on
+a part you hold a licence for.
+
+## Configuration
+
+`VX_CONFIGS` defaults to `eval/syn`'s `vx2r_full`: 2 cores, L2+L3, checker,
+taint, tenant from launch. F is disabled, as in the upstream sandbox: there
+is no FPU IP in this flow.
+
+## Status
+
+- Lint clean; `hello` and hostless `vecadd` pass in the testbench through
+  the bridge (exit 0, no DECERR).
+- Block design validates on `xilinx.com:vcu118:part0:2.3`.
+- `vx_host.tcl` is tested against a mock of the hw_axi commands, for both
+  burst word orders. **It has not run on a board.** The first session must
+  start with `vx_selftest`, which `board-run` calls; it settles the burst
+  order and checks every window.
+- The COE preload of the CODE window is set in the block design but not
+  yet confirmed on hardware. `load` over JTAG is the primary path.
+- Checker counters (`cnt_denies` and the rest) are unconnected in the
+  frozen RTL. Read enforcement outcomes from memory (`expect32`, `dump`),
+  or add an ILA on kept nets.

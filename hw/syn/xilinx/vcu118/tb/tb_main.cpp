@@ -21,9 +21,7 @@
 // through the vx_vcu118_ctrl AXI-Lite registers, never through Vortex's ports.
 // The DCR sequence is sim/rtlsim/main.cpp's.
 //
-// usage: tb <kernel.bin> [max_cycles]
-//   loads the flat image at 0x80000000, runs it, drains COUT, flushes the
-//   caches, and exits with the kernel's exit code (VX_MEM_IO_EXIT_CODE).
+// usage: tb <script.vxh>   (host-script format below main's comment)
 // ============================================================================
 
 #include "VVortex_vcu118.h"
@@ -38,6 +36,8 @@
 #include <deque>
 #include <fstream>
 #include <iostream>
+#include <sstream>
+#include <cstdlib>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -304,77 +304,115 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+// Host script (.vxh): the same file the board's vx_host.tcl executes over
+// JTAG-to-AXI. One op per line, '#' comments, numbers in C syntax.
+//
+//   reset 1|0               CTRL.vx_reset (hold / release Vortex)
+//   wait N                  idle N cycles (the board host ignores it)
+//   load ADDR FILE          binary file into device memory
+//   zero ADDR LEN           clear device memory
+//   w32 ADDR VAL            32-bit device-memory write
+//   coutinit                clear the COUT ring indices (Device::vx_init)
+//   dcrw ADDR VAL [ISSUER]  DCR write through the bridge
+//   dcrr ADDR TAG [EXPECT]  DCR read through the bridge
+//   start                   launch pulse
+//   waitidle [MAXCYC]       poll STATUS.busy until it rises and falls; drain COUT
+//   flush NCORES            cache-flush DCR read for cores 0..NCORES-1
+//   expect32 ADDR VAL       32-bit device-memory read, compared
+//   exitcode [EXPECT]       read VX_MEM_IO_EXIT_CODE, compared (default 0)
+//   dump ADDR LEN FILE      device memory to a file
+//   print TEXT...           echo
+//
+// Exit status: 0 when every expectation held, 1 otherwise; 2+ for errors.
+// ---------------------------------------------------------------------------
+static uint64_t num(const std::string& t) { return std::stoull(t, nullptr, 0); }
+
 int main(int argc, char** argv) {
   Verilated::commandArgs(argc, argv);
-  if (argc < 2) { std::cerr << "usage: tb <kernel.bin> [max_cycles]\n"; return 2; }
-  uint64_t max_cycles = argc > 2 ? std::stoull(argv[2]) : 50000000ull;
+  if (argc < 2) { std::cerr << "usage: tb <script.vxh>\n"; return 2; }
+  std::string script = argv[1];
+  std::string dir = script.find('/') == std::string::npos ? "." : script.substr(0, script.rfind('/'));
+  std::ifstream in(script);
+  if (!in) { std::cerr << "tb: cannot open " << script << "\n"; return 2; }
 
   Tb tb;
-  {
-    std::ifstream f(argv[1], std::ios::binary);
-    if (!f) { std::cerr << "tb: cannot open " << argv[1] << "\n"; return 2; }
-    std::vector<uint8_t> img((std::istreambuf_iterator<char>(f)), {});
-    if (img.size() > CODE_SIZE) { std::cerr << "tb: image larger than CODE window\n"; return 2; }
-    tb.mem.write(img.data(), CODE_BASE, img.size());
-    std::cout << "tb: loaded " << img.size() << " bytes at 0x80000000\n";
-  }
-  tb.cout_init();
-
   tb.reset();
   uint32_t id = tb.lite_read(R_ID);
   if (id != 0x56583138) { std::cerr << "tb: bad ID 0x" << std::hex << id << "\n"; return 3; }
 
-  // Release Vortex from reset and give it VX_CFG_RESET_DELAY-ish cycles.
-  tb.lite_write(R_CTRL, 0);
-  for (int i = 0; i < 64; ++i) tb.tick();
-
-  // sim/rtlsim/main.cpp's DCR sequence, through the bridge.
-  const uint64_t startup = 0x80000000ull;
-  tb.dcr_write(VX_DCR_KMU_STARTUP_ADDR0, startup & 0xffffffff);
-  tb.dcr_write(VX_DCR_KMU_STARTUP_ARG0, 0);
-  tb.dcr_write(VX_DCR_KMU_STARTUP_ARG1, 0);
-  tb.dcr_write(VX_DCR_KMU_GRID_DIM_X, 1);
-  tb.dcr_write(VX_DCR_KMU_GRID_DIM_Y, 1);
-  tb.dcr_write(VX_DCR_KMU_GRID_DIM_Z, 1);
-  tb.dcr_write(VX_DCR_KMU_BLOCK_DIM_X, 1);
-  tb.dcr_write(VX_DCR_KMU_BLOCK_DIM_Y, 1);
-  tb.dcr_write(VX_DCR_KMU_BLOCK_DIM_Z, 1);
-  tb.dcr_write(VX_DCR_KMU_LMEM_SIZE, 0);
-  tb.dcr_write(VX_DCR_KMU_BLOCK_SIZE, 1);
-  tb.dcr_write(VX_DCR_KMU_WARP_STEP_X, VX_CFG_NUM_THREADS);
-  tb.dcr_write(VX_DCR_KMU_WARP_STEP_Y, 0);
-  tb.dcr_write(VX_DCR_KMU_WARP_STEP_Z, 0);
-  tb.dcr_write(VX_DCR_KMU_CLUSTER_DIM_X, 1);
-  tb.dcr_write(VX_DCR_KMU_CLUSTER_DIM_Y, 1);
-  tb.dcr_write(VX_DCR_KMU_CLUSTER_DIM_Z, 1);
-  uint32_t nwr = tb.lite_read(R_DCR_WRS);
-  std::cout << "tb: " << nwr << " DCR writes issued through the bridge\n";
-
-  // Launch and wait, polling STATUS as the board host would.
-  tb.set_drain(2000);
-  tb.lite_write(R_CTRL, 2);
-  bool seen_busy = false;
-  uint64_t t0 = tb.cycle;
-  while (tb.cycle - t0 < max_cycles) {
-    uint32_t st = tb.lite_read(R_STATUS);
-    if (st & 1) seen_busy = true;
-    else if (seen_busy) break;
-    if (!seen_busy && tb.cycle - t0 > 100000) break; // no-work bound, as rtlsim
+  int failures = 0, lineno = 0;
+  std::string line;
+  while (std::getline(in, line)) {
+    ++lineno;
+    auto h = line.find('#'); if (h != std::string::npos) line.resize(h);
+    std::istringstream ls(line);
+    std::vector<std::string> t; std::string w;
+    while (ls >> w) t.push_back(w);
+    if (t.empty()) continue;
+    const std::string& op = t[0];
+    auto need = [&](size_t n) {
+      if (t.size() < n) { std::cerr << "tb: " << script << ":" << lineno << ": '" << op << "' needs " << n - 1 << " args\n"; std::exit(2); }
+    };
+    if (op == "reset") { need(2); tb.lite_write(R_CTRL, num(t[1]) ? 1 : 0); }
+    else if (op == "wait") { need(2); for (uint64_t i = 0, n = num(t[1]); i < n; ++i) tb.tick(); }
+    else if (op == "load") {
+      need(3);
+      std::string f = t[2][0] == '/' ? t[2] : dir + "/" + t[2];
+      std::ifstream b(f, std::ios::binary);
+      if (!b) { std::cerr << "tb: cannot open " << f << "\n"; return 2; }
+      std::vector<uint8_t> img((std::istreambuf_iterator<char>(b)), {});
+      tb.mem.write(img.data(), num(t[1]), img.size());
+      std::cout << "tb: load " << img.size() << " bytes at " << t[1] << "\n";
+    }
+    else if (op == "zero") { need(3); std::vector<uint8_t> z(num(t[2]), 0); tb.mem.write(z.data(), num(t[1]), z.size()); }
+    else if (op == "w32") { need(3); uint32_t v = num(t[2]); tb.mem.write(&v, num(t[1]), 4); }
+    else if (op == "coutinit") { tb.cout_init(); }
+    else if (op == "dcrw") { need(3); tb.dcr_write(num(t[1]), num(t[2]), t.size() > 3 ? num(t[3]) : 0); }
+    else if (op == "dcrr") {
+      need(3);
+      uint32_t v = tb.dcr_read(num(t[1]), num(t[2]));
+      if (t.size() > 3 && v != num(t[3])) {
+        std::cout << "tb: FAIL dcrr " << t[1] << " = 0x" << std::hex << v << ", expected " << t[3] << std::dec << "\n"; ++failures;
+      }
+    }
+    else if (op == "start") { tb.lite_write(R_CTRL, 2); }
+    else if (op == "waitidle") {
+      uint64_t maxc = t.size() > 1 ? num(t[1]) : 50000000ull;
+      tb.set_drain(2000);
+      bool seen = false; uint64_t t0 = tb.cycle;
+      while (tb.cycle - t0 < maxc) {
+        uint32_t st = tb.lite_read(R_STATUS);
+        if (st & 1) seen = true; else if (seen) break;
+        if (!seen && tb.cycle - t0 > 100000) break;
+      }
+      tb.set_drain(0); tb.cout_drain();
+      if (!seen) { std::cerr << "tb: busy never rose\n"; return 4; }
+      if (tb.cycle - t0 >= maxc) { std::cerr << "tb: timeout after " << maxc << " cycles\n"; return 5; }
+      std::cout << "tb: run done, RUN_CYCLES=" << tb.lite_read(R_RUN_CYC)
+                << " start_ack=" << ((tb.lite_read(R_STATUS) >> 1) & 1) << "\n";
+    }
+    else if (op == "flush") { need(2); for (uint32_t c = 0; c < num(t[1]); ++c) tb.dcr_read(VX_DCR_BASE_CACHE_FLUSH, c); }
+    else if (op == "expect32") {
+      need(3); uint32_t v = 0; tb.mem.read(&v, num(t[1]), 4);
+      if (v != (uint32_t)num(t[2])) {
+        std::cout << "tb: FAIL expect32 " << t[1] << " = 0x" << std::hex << v << ", expected " << t[2] << std::dec << "\n"; ++failures;
+      }
+    }
+    else if (op == "exitcode") {
+      int32_t v = 0; tb.mem.read(&v, VX_MEM_IO_EXIT_CODE, 4);
+      int32_t e = t.size() > 1 ? (int32_t)num(t[1]) : 0;
+      std::cout << "tb: exit code " << v << "\n";
+      if (v != e) { std::cout << "tb: FAIL exit code, expected " << e << "\n"; ++failures; }
+    }
+    else if (op == "dump") {
+      need(4); std::vector<uint8_t> b(num(t[2])); tb.mem.read(b.data(), num(t[1]), b.size());
+      std::string f = t[3][0] == '/' ? t[3] : dir + "/" + t[3];
+      std::ofstream o(f, std::ios::binary); o.write((const char*)b.data(), b.size());
+    }
+    else if (op == "print") { std::cout << "tb: " << line.substr(line.find("print") + 6) << "\n"; }
+    else { std::cerr << "tb: " << script << ":" << lineno << ": unknown op '" << op << "'\n"; return 2; }
   }
-  tb.set_drain(0);
-  tb.cout_drain();
-  if (!seen_busy) { std::cerr << "tb: busy never rose\n"; return 4; }
-  if (tb.cycle - t0 >= max_cycles) { std::cerr << "tb: timeout after " << max_cycles << " cycles\n"; return 5; }
-  uint32_t run = tb.lite_read(R_RUN_CYC);
-  uint32_t ack = tb.lite_read(R_STATUS) & 2;
-  std::cout << "tb: run finished, RUN_CYCLES=" << run << " start_ack=" << (ack ? 1 : 0) << "\n";
-
-  // Flush the caches (DCR reads through the bridge), then read the exit code.
-  for (uint32_t cid = 0; cid < VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS; ++cid)
-    tb.dcr_read(VX_DCR_BASE_CACHE_FLUSH, cid);
-  int32_t exitcode = 0;
-  tb.mem.read(&exitcode, VX_MEM_IO_EXIT_CODE, 4);
-  std::cout << "tb: exit code " << exitcode << ", total cycles " << tb.cycle
-            << ", DECERR beats " << tb.decerr << "\n";
-  return exitcode;
+  std::cout << "tb: DCR writes " << tb.lite_read(R_DCR_WRS) << ", cycles " << tb.cycle
+            << ", DECERR beats " << tb.decerr << ", " << (failures ? "FAILED" : "PASSED") << "\n";
+  return failures ? 1 : 0;
 }

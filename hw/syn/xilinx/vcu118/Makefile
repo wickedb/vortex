@@ -90,7 +90,7 @@ lint:
 
 # Pre-board simulation: Verilator model of Vortex_vcu118 with tb/tb_main.cpp
 # playing the board's memory windows and the JTAG host (see tb_main.cpp).
-#   make tbsim && ./tbsim/tb $(KERNEL).bin
+#   make tbsim && make $(KERNEL).vxh && ./tbsim/tb $(KERNEL).vxh
 TB_CXXFLAGS = -O2 -std=c++17 -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(VORTEX_HOME)/sw/common \
               $(filter -D%,$(subst \',',$(CONFIGS))) \
               -DLOW_KB=$(LOW_KB) -DCODE_KB=$(CODE_KB) -DSTACK_KB=$(STACK_KB)
@@ -114,6 +114,21 @@ $(KERNEL).bin:
 	$(MAKE) -C $(ROOT_DIR)/tests/kernel/$(KERNEL)
 	$(OBJCOPY) -O binary $(ROOT_DIR)/tests/kernel/$(KERNEL)/$(KERNEL).elf $(KERNEL).bin
 
+# Host script for a bare-metal kernel (rtlsim main.cpp sequence); runs in
+# the testbench (make tbrun) and on the board (make board-run).
+NUM_CORES_TOTAL := $(shell echo $(VX_CONFIGS) | grep -o 'VX_CFG_NUM_CORES=[0-9]*' | cut -d= -f2)
+$(KERNEL).vxh: $(KERNEL).bin
+	python3 $(SRC_DIR)/host/vxh_kernel.py --bin $(KERNEL).bin --types $(ROOT_DIR)/sw/VX_types.h \
+	  --cores $(or $(NUM_CORES_TOTAL),1) --threads 4 --out $@
+
+tbrun: tbsim/tb $(KERNEL).vxh
+	./tbsim/tb $(KERNEL).vxh
+
+# Board: program the bitstream and run the script over JTAG-to-AXI.
+board-run: $(KERNEL).vxh
+	$(VIVADO) -mode batch -nojournal -log board_$(KERNEL).log -source $(SRC_DIR)/host/vx_host.tcl \
+	  -tclargs $(KERNEL).vxh $(wildcard vcu118_vortex.bit) $(wildcard vcu118_vortex.ltx)
+
 kernel.bin.coe: $(KERNEL).bin
 	$(SCRIPT_DIR)/bin2coe.py --out=$@ --binfile=0:$(KERNEL).bin --depth=$(CODE_WORDS) --wordsize=64 --little_endian
 
@@ -133,6 +148,6 @@ open:
 	$(VIVADO) project_1/project_1.xpr &
 
 clean:
-	rm -rf project_1 $(KERNEL).bin kernel.bin.coe .Xil *.log *.jou *.rpt *.bit *.ltx
+	rm -rf project_1 tbsim $(KERNEL).bin $(KERNEL).vxh kernel.bin.coe .Xil *.log *.jou *.rpt *.bit *.ltx
 
-.PHONY: all gen-sources lint bd build open clean
+.PHONY: all gen-sources lint tbsim tbrun board-run bd build open clean
