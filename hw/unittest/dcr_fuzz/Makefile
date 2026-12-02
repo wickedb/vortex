@@ -4,13 +4,16 @@ include $(ROOT_DIR)/config.mk
 # Differential DCR fuzzer against the RTL checker (tests/fuzz/dcr, harness 2).
 # Same top as the mem_checker directed TB, same build options, except the
 # lookup latency is the design point (0). ENTRIES pins a small header store
-# (0 = design point), as VX_CHECKER_HEADER_ENTRIES does for SimX.
+# (0 = design point), as VX_CHECKER_HEADER_ENTRIES does for SimX; DEFAULT_PERMS
+# the perms of unclaimed memory (7 = R|W|X today, 5 = D9's R|X).
 PROJECT := dcr_fuzz
 
 ENTRIES ?= 0
+DEFAULT_PERMS ?= 7
 CONFIGS += -DVX_CFG_NUM_CORES=2
 CONFIGS += -DVX_CFG_CHECKER_ENABLE
 CONFIGS += -DVX_CFG_CHECKER_HEADER_ENTRIES=$(ENTRIES)
+CONFIGS += -DVX_CFG_CHECKER_DEFAULT_PERMS=$(DEFAULT_PERMS)
 
 RTL_DIR := $(VORTEX_HOME)/hw/rtl
 DPI_DIR := $(VORTEX_HOME)/hw/dpi

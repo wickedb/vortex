@@ -82,6 +82,7 @@ static Counters rtl_counters(const Counters& model) {
   c.unaligned = model.unaligned;   // no RTL counter (counted host-side)
   // R1: the RTL counts the granules a leave rewrites in headers_written.
   c.leave_granules = model.leave_granules;
+  c.window_reads = model.window_reads;   // the CP's rule, not the checker's
   c.headers_written -= model.leave_granules;
   // R5: two leave refusals in one cycle count once. Accept an under-count only.
   if ((g_rtl & RTL_LEAVE_CNT) && c.leaves_refused <= model.leaves_refused) c.leaves_refused = model.leaves_refused;
@@ -108,7 +109,7 @@ static std::string run_seq(const Config& cfg, const std::vector<Write>& seq,
   const size_t cps[3] = {seq.size() / 3, 2 * seq.size() / 3, seq.size()};
   size_t k = 0;
   for (int cp = 0; cp < 3; ++cp) {
-    for (; k < cps[cp]; ++k) { ref.write(seq[k].addr, seq[k].value, seq[k].issuer); dcr(seq[k]); }
+    for (; k < cps[cp]; ++k) { apply(ref, seq[k]); if (!seq[k].read) dcr(seq[k]); }
     char at[64]; snprintf(at, sizeof at, " (after write %zu of %zu)", k, seq.size());
     if (!drain()) { g_sig = "hang"; return std::string("installer still busy after ") + std::to_string(INSTALL_LIMIT) + " cycles" + at; }
     for (uint64_t a : addrs)

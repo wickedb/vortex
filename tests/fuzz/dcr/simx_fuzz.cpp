@@ -11,12 +11,14 @@
 //
 // usage: simx_fuzz [--seed S] [--n N] [--mut MASK] [--entries E]
 //                  [--literal MASK] [--default-perms P] [--hostile F] [--csv FILE]
-//                  [--cov FILE] [--max-fail K] [--min-out FILE] [--quiet]
+//                  [--cov FILE] [--max-fail K] [--min-out FILE] [--quiet] [--no-counters]
+//                  [--via-cp]   (through the C++ command processor's per-queue rings)
 
 #include "model.h"
 #include "gen.h"
 
 #include <mem_checker.h>
+#include <cmd_processor.h>
 #include <simobject.h>
 #include <VX_config.h>
 #include <VX_types.h>
@@ -30,8 +32,13 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <array>
+#include <unordered_map>
 
 using namespace dcrfuzz;
+
+static bool g_no_counters = false;   // --no-counters: compare verdicts and taint only
+static bool g_cp_issuer0 = false;    // --cp-issuer0: control for the CP path
 
 static_assert(R_BUF_BASE == VX_DCR_CHECKER_BUF_BASE && R_BUF_SIZE == VX_DCR_CHECKER_BUF_SIZE &&
               R_BUF_OWNER == VX_DCR_CHECKER_BUF_OWNER && R_BUF_PERMS == VX_DCR_CHECKER_BUF_PERMS &&
@@ -63,7 +70,7 @@ struct SimxImpl : Impl {
     chk = vortex::MemChecker::Create("checker", sc);
   }
   ~SimxImpl() { chk.reset(); vortex::SimPlatform::instance().finalize(); }
-  void write(const Write& w) override { chk->dcr_write(w.addr, w.value, w.issuer); }
+  void write(const Write& w) override { if (!w.read) chk->dcr_write(w.addr, w.value, w.issuer); }
   bool judge(uint32_t eid, uint64_t addr, uint32_t need, uint32_t* taint) override {
     *taint = 0;
     if (need == PERM_X) {
@@ -87,6 +94,75 @@ struct SimxImpl : Impl {
     c.rejected = p.claims_rejected; c.aliased = p.claims_aliased; c.foreign = p.claims_foreign;
     c.unaligned = p.claims_unaligned; c.epoch_bumps = p.epoch_bumps; c.leaves = p.leaves;
     c.leaves_refused = p.leaves_refused;
+    c.window_reads = UINT64_MAX;   // not observable here: taken from the model
+    return c;
+  }
+};
+
+// The same checker, reached the way the runtime reaches it: every write is a
+// CMD_DCR_WRITE (and every window read a CMD_DCR_READ) in the issuer's own
+// ring of the C++ command processor, which supplies the issuer. One command
+// per 64-byte ring line, run to idle before the next, so the generated order
+// across queues is kept exactly.
+struct CpImpl : SimxImpl {
+  std::unique_ptr<vortex::CommandProcessor> cp;
+  std::unordered_map<uint64_t, std::array<uint8_t, 64>> dram;   // 64-byte lines
+  uint64_t tail[8] = {};
+  uint64_t leaked_reads = 0;     // window reads that reached the device
+  bool stuck = false;
+  static constexpr uint64_t RING0 = 0x10000000ull;
+  explicit CpImpl(const Config& c) : SimxImpl(c) {
+    vortex::CommandProcessor::Hooks h;
+    h.dram_read = [this](uint64_t a, void* dst, std::size_t n) {
+      for (std::size_t i = 0; i < n; ++i) {
+        auto it = dram.find((a + i) & ~63ull);
+        ((uint8_t*)dst)[i] = it == dram.end() ? 0 : it->second[(a + i) & 63];
+      }
+    };
+    h.dram_write = [this](uint64_t a, const void* src, std::size_t n) {
+      for (std::size_t i = 0; i < n; ++i) {
+        auto& l = dram[(a + i) & ~63ull];
+        l[(a + i) & 63] = ((const uint8_t*)src)[i];
+      }
+    };
+    // --cp-issuer0 (a control): the device sees every write as queue 0's.
+    h.vortex_dcr_write = [this](uint32_t a, uint32_t v, uint32_t iss) { chk->dcr_write(a, v, g_cp_issuer0 ? 0 : iss); };
+    h.vortex_dcr_read = [this](uint32_t a, uint32_t) -> uint32_t {
+      if (a >= R_WIN_BEGIN && a < R_WIN_END) ++leaked_reads;
+      return 0xDEADBEEFu;
+    };
+    cp.reset(new vortex::CommandProcessor(h));
+    for (uint32_t q = 0; q < vortex::CommandProcessor::NUM_QUEUES; ++q) {
+      const uint32_t o = 0x100 + q * 0x40;
+      cp->mmio_write(o + 0x00, uint32_t(RING0 + q * 0x10000));
+      cp->mmio_write(o + 0x04, 0);
+      cp->mmio_write(o + 0x18, 16);
+      cp->mmio_write(o + 0x1C, 1);
+    }
+    cp->mmio_write(0x000, 1);
+  }
+  void write(const Write& w) override {
+    std::array<uint8_t, 64> line{};
+    line[0] = w.read ? 0x05 : 0x04;   // OP_DCR_READ / OP_DCR_WRITE
+    for (int i = 0; i < 8; ++i) line[4 + i] = uint8_t(uint64_t(w.addr) >> (8 * i));
+    for (int i = 0; i < 8; ++i) line[12 + i] = uint8_t(uint64_t(w.read ? 0 : w.value) >> (8 * i));
+    const uint32_t q = w.issuer, o = 0x100 + q * 0x40;
+    dram[RING0 + q * 0x10000 + (tail[q] & 0xFFFF)] = line;
+    tail[q] += 64;
+    cp->mmio_write(o + 0x20, uint32_t(tail[q]));
+    cp->mmio_write(o + 0x24, uint32_t(tail[q] >> 32));
+    int g = 0;
+    do { cp->tick(); } while (cp->busy() && ++g < 10000);
+    if (g >= 10000) stuck = true;
+  }
+  Counters counters() override {
+    Counters c = SimxImpl::counters();
+    c.window_reads = 0;
+    for (uint32_t q = 0; q < vortex::CommandProcessor::NUM_QUEUES; ++q) {
+      c.window_reads += cp->mmio_read(0x100 + q * 0x40 + 0x34);   // Q_DCR_BLOCKED
+      if (cp->mmio_read(0x100 + q * 0x40 + 0x30) != 0) leaked_reads += 1000000;   // Q_LAST_DCR_RSP
+    }
+    if (leaked_reads || stuck) c.window_reads = UINT64_MAX - 1;   // forces a disagreement
     return c;
   }
 };
@@ -94,7 +170,7 @@ struct SimxImpl : Impl {
 struct ModelImpl : Impl {
   Model m;
   explicit ModelImpl(const Config& c) : m(c) {}
-  void write(const Write& w) override { m.write(w.addr, w.value, w.issuer); }
+  void write(const Write& w) override { apply(m, w); }
   bool judge(uint32_t eid, uint64_t addr, uint32_t need, uint32_t* taint) override {
     return m.judge(eid, addr, need, taint, false);
   }
@@ -102,11 +178,11 @@ struct ModelImpl : Impl {
 };
 
 static std::string counters_str(const Counters& c) {
-  char b[256];
+  char b[320];
   snprintf(b, sizeof b, "claims=%lu written=%lu reclaimed=%lu rejected=%lu aliased=%lu foreign=%lu "
-           "unaligned=%lu bumps=%lu leaves=%lu leaves_refused=%lu",
+           "unaligned=%lu bumps=%lu leaves=%lu leaves_refused=%lu window_reads=%lu",
            c.claims, c.headers_written, c.reclaimed, c.rejected, c.aliased, c.foreign,
-           c.unaligned, c.epoch_bumps, c.leaves, c.leaves_refused);
+           c.unaligned, c.epoch_bumps, c.leaves, c.leaves_refused, c.window_reads);
   return b;
 }
 
@@ -127,7 +203,7 @@ struct Opts {
   uint32_t mut = 0, literal = 0, entries = 0, default_perms = PERM_ALL, max_fail = 5;
   double hostile = 0.25;
   std::string csv, cov, min_out;
-  bool quiet = false;
+  bool quiet = false, via_cp = false;
 };
 
 // Run one sequence through the reference model and `impl`; return the first
@@ -142,7 +218,7 @@ static std::string counter_diff(const Counters& a, const Counters& b) {
   std::string d;
 #define F(x) if (a.x != b.x) d += #x " ";
   F(claims) F(headers_written) F(reclaimed) F(rejected) F(aliased) F(foreign)
-  F(unaligned) F(epoch_bumps) F(leaves) F(leaves_refused)
+  F(unaligned) F(epoch_bumps) F(leaves) F(leaves_refused) F(window_reads)
 #undef F
   return d;
 }
@@ -168,7 +244,8 @@ static std::string compare(Model& ref, Impl& impl, const std::vector<uint64_t>& 
       }
   Counters c = impl.counters();
   c.leave_granules = ref.counters().leave_granules;   // not an implementation counter
-  if (!(c == ref.counters())) {
+  if (c.window_reads == UINT64_MAX) c.window_reads = ref.counters().window_reads;
+  if (!g_no_counters && !(c == ref.counters())) {
     g_sig = "counters:" + counter_diff(ref.counters(), c);
     return "counters: model {" + counters_str(ref.counters()) + "} impl {" + counters_str(c) + "}";
   }
@@ -187,7 +264,7 @@ static std::string run_seq(const Config& cfg, const std::vector<Write>& seq,
   const size_t cps[3] = {seq.size() / 3, 2 * seq.size() / 3, seq.size()};
   size_t k = 0;
   for (int cp = 0; cp < 3; ++cp) {
-    for (; k < cps[cp]; ++k) { ref.write(seq[k].addr, seq[k].value, seq[k].issuer); impl->write(seq[k]); }
+    for (; k < cps[cp]; ++k) { apply(ref, seq[k]); impl->write(seq[k]); }
     std::string d = compare(ref, *impl, addrs, cfg.tenants, probes);
     if (!d.empty()) {
       if (ref_out) *ref_out = &ref;
@@ -238,6 +315,9 @@ int main(int argc, char** argv) {
     else if (a == "--min-out") o.min_out = nx();
     else if (a == "--max-fail") o.max_fail = std::stoul(nx());
     else if (a == "--quiet") o.quiet = true;
+    else if (a == "--no-counters") g_no_counters = true;
+    else if (a == "--via-cp") o.via_cp = true;
+    else if (a == "--cp-issuer0") { o.via_cp = true; g_cp_issuer0 = true; }
     else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
   }
 
@@ -255,7 +335,8 @@ int main(int argc, char** argv) {
   // Implementation under test: SimX, or for a control the mutated model.
   Config mcfg = cfg; mcfg.mutations = o.mut;
   MakeImpl mk = o.mut ? MakeImpl([&] { return std::unique_ptr<Impl>(new ModelImpl(mcfg)); })
-                      : MakeImpl([&] { return std::unique_ptr<Impl>(new SimxImpl(cfg)); });
+                      : o.via_cp ? MakeImpl([&] { return std::unique_ptr<Impl>(new CpImpl(cfg)); })
+                                 : MakeImpl([&] { return std::unique_ptr<Impl>(new SimxImpl(cfg)); });
   // For a control: SimX must agree with the unmutated model on the catching
   // sequence, so the catch is the mutant's and not a model/SimX gap.
   MakeImpl simx = [&] { return std::unique_ptr<Impl>(new SimxImpl(cfg)); };

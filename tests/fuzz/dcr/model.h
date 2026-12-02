@@ -53,6 +53,10 @@ enum Mutation : uint32_t {
   MUT_EPOCH_NONMONO   = 1u << 3,  // EPOCH accepts any value (can go down)
   MUT_NONOWNER_LEAVE  = 1u << 4,  // a leave by a non-owner is accepted (no-op)
   MUT_PARTIAL_INSTALL = 1u << 5,  // commit installs the granules that pass
+  MUT_LEAVE_OTHER     = 1u << 6,  // BUF_LEAVE may remove another tenant (value != issuer)
+  MUT_REVOKE_OWNER    = 1u << 7,  // retired REVOKE_OWNER honoured: EPOCH bumps its tenant
+  MUT_GRANTEE_ANY     = 1u << 8,  // a grant serves any non-owner (pre-v2 semantics)
+  MUT_SHARED_STAGING  = 1u << 9,  // one staging set for every issuer (no D3)
 };
 
 struct Header {
@@ -89,6 +93,7 @@ struct Counters {
   uint64_t leaves = 0;
   uint64_t leaves_refused = 0;
   uint64_t leave_granules = 0;    // granules applied leaves rewrote (R1 mapping)
+  uint64_t window_reads = 0;      // CMD_DCR_READs of the checker window (all refused, D5)
   bool operator==(const Counters& o) const {
     return std::memcmp(this, &o, sizeof(*this)) == 0;
   }
@@ -106,7 +111,7 @@ enum Rule : int {
   // epoch
   E_UP, E_EQUAL, E_DOWN,
   // misc writes
-  W_REVOKE_OWNER, W_UNUSED, W_STAGE,
+  W_REVOKE_OWNER, W_UNUSED, W_STAGE, W_WINDOW_READ,
   // judge outcomes
   J_UNCLAIMED_ALLOW, J_UNCLAIMED_DENY, J_OWNER_ALLOW, J_OWNER_DENY,
   J_OWNER_TAINT, J_GRANT_ALLOW, J_GRANT_CONFINED, J_GRANT_EXPIRED,
@@ -130,6 +135,7 @@ inline const char* rule_name(int r) {
     "leave: zero-size range", "leave: applied",
     "epoch: advanced", "epoch: equal ignored", "epoch: lower ignored",
     "write: REVOKE_OWNER ignored", "write: unused offset ignored", "write: staging",
+    "read: checker window refused (D5)",
     "judge: unclaimed allow", "judge: unclaimed deny", "judge: owner allow",
     "judge: owner perm deny", "judge: joint owner taints", "judge: grantee allow",
     "judge: confined grant taints", "judge: grant expired (epoch)",
@@ -175,6 +181,8 @@ class Model {
 public:
   explicit Model(const Config& c) : cfg_(c) {
     stage_.resize(cfg_.tenants);
+    revoke_owner_.resize(cfg_.tenants);
+    for (uint32_t i = 0; i < cfg_.tenants; ++i) revoke_owner_[i] = i;
     if (lit(LIT_G9)) for (auto& st : stage_) st.epoch = 0;
     epoch_.assign(cfg_.tenants, 0);
   }
@@ -190,10 +198,18 @@ public:
   }
   const std::map<uint64_t, Header>& headers() const { return hdr_; }
 
+  // A CMD_DCR_READ of the checker window from any queue: refused (D5), no
+  // state change. (Reads elsewhere are outside this model.)
+  int read(uint32_t addr, uint32_t issuer) {
+    (void)addr; (void)issuer;
+    ++cnt_.window_reads;
+    return hit(W_WINDOW_READ);
+  }
+
   // One DCR write from queue `issuer`. Returns the rule that decided it.
   int write(uint32_t addr, uint32_t value, uint32_t issuer) {
     if (issuer >= cfg_.tenants) return hit(W_UNUSED);   // no such queue
-    Staging& s = stage_[issuer];
+    Staging& s = stage_[mut(MUT_SHARED_STAGING) ? 0 : issuer];
     switch (addr) {
     case R_BUF_BASE:     s.base = value;     return hit(W_STAGE);
     case R_BUF_SIZE:     s.size = value;     return hit(W_STAGE);
@@ -206,8 +222,10 @@ public:
     case R_BUF_GRANTEE:  s.grantee = value;  return hit(W_STAGE);
     case R_BUF_COMMIT:   return commit(issuer);   // SPEC-GAP(1): any value commits
     case R_BUF_LEAVE:    return leave(value, issuer);
-    case R_EPOCH:        return set_epoch(issuer, value);
-    case R_REVOKE_OWNER: return hit(W_REVOKE_OWNER);
+    case R_EPOCH:        return set_epoch(mut(MUT_REVOKE_OWNER) ? revoke_owner_[issuer] : issuer, value);
+    case R_REVOKE_OWNER:
+      if (mut(MUT_REVOKE_OWNER) && value < cfg_.tenants) revoke_owner_[issuer] = value;
+      return hit(W_REVOKE_OWNER);
     default:             return hit(W_UNUSED);
     }
   }
@@ -231,7 +249,7 @@ public:
       return ok;
     }
     if (h.grant_perms == 0) { if (count) hit(J_NO_GRANT); return false; }
-    if (h.grantee != eid)   { if (count) hit(J_NOT_GRANTEE); return false; }
+    if (h.grantee != eid && !mut(MUT_GRANTEE_ANY)) { if (count) hit(J_NOT_GRANTEE); return false; }
     if (!(h.grant_perms & need)) { if (count) hit(J_GRANT_PERM_DENY); return false; }
     const uint32_t owner = lowest(h.owners);
     if (epoch_[owner] > h.grant_epoch) { if (count) hit(J_GRANT_EXPIRED); return false; }
@@ -269,7 +287,7 @@ private:
   bool lit(uint32_t m) const { return (cfg_.literal & m) != 0; }
 
   int commit(uint32_t issuer) {
-    const Staging s = stage_[issuer];
+    const Staging s = stage_[mut(MUT_SHARED_STAGING) ? 0 : issuer];
     uint64_t first, last;
     // SPEC-GAP(5): a zero-size commit is a no-op, checked first, counted nowhere.
     if (!lit(LIT_G5) && !range(s, &first, &last)) { return hit(C_ZERO_SIZE); }
@@ -355,8 +373,9 @@ private:
   }
 
   int leave(uint32_t eid, uint32_t issuer) {
-    if (eid != issuer) { ++cnt_.leaves_refused; return hit(L_NOT_ISSUER); }
-    const Staging& s = stage_[issuer];
+    if (eid != issuer && !(mut(MUT_LEAVE_OTHER) && eid < cfg_.tenants)) { ++cnt_.leaves_refused; return hit(L_NOT_ISSUER); }
+    const Staging& s = stage_[mut(MUT_SHARED_STAGING) ? 0 : issuer];
+    issuer = eid;   // the tenant leaving (== issuer unless mutated)
     uint64_t first, last;
     // SPEC-GAP(5): a zero-size leave is refused and counted.
     if (!range(s, &first, &last)) {
@@ -403,6 +422,7 @@ private:
   Config cfg_;
   std::vector<Staging> stage_;
   std::vector<uint32_t> epoch_;
+  std::vector<uint32_t> revoke_owner_;   // MUT_REVOKE_OWNER only
   std::map<uint64_t, Header> hdr_;
   std::map<uint64_t, uint64_t> tag_;
   Counters cnt_;

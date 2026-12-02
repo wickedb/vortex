@@ -22,7 +22,8 @@ namespace dcrfuzz {
 
 struct Write {
   uint32_t addr, value, issuer;
-  uint8_t  gap;   // idle cycles before this write (RTL only; 0 = back to back)
+  uint8_t  gap;          // idle cycles after this write (RTL only; 0 = back to back)
+  bool     read = false; // a CMD_DCR_READ of `addr` instead (CP harness only)
 };
 
 // What a generated action meant to exercise: the generator half of coverage.
@@ -33,7 +34,7 @@ enum Act : int {
   H_BAD_GRANTEE, H_GRANTEE_ANY, H_GRANT_SELF, H_CONFINED_NO_GRANT, H_BAD_JOINT,
   H_LEAVE_OTHER, H_LEAVE_NONOWNER, H_LEAVE_LAST, H_LEAVE_UNCLAIMED,
   H_REVOKE_OWNER, H_UNUSED_OFFSET, H_ZERO_SIZE, H_UNALIGNED, H_STRADDLE,
-  H_BIG_RANGE, H_COMMIT_VALUE0, H_EPOCH_WIDE, H_PAST_4G, A_MINIMAL_STAGE,
+  H_BIG_RANGE, H_COMMIT_VALUE0, H_EPOCH_WIDE, H_PAST_4G, H_WINDOW_READ, A_MINIMAL_STAGE,
   ACT_COUNT
 };
 
@@ -49,7 +50,7 @@ inline const char* act_name(int a) {
     "leave by last owner", "leave of unclaimed range", "REVOKE_OWNER write",
     "unused window offset", "zero-size range", "unaligned range",
     "range straddling granules", "large range", "COMMIT with value 0",
-    "epoch value >= 2^16", "range past 4 GB", "claim/grant staging only some registers",
+    "epoch value >= 2^16", "range past 4 GB", "checker-window read (D5)", "claim/grant staging only some registers",
   };
   static_assert(sizeof(n) / sizeof(n[0]) == ACT_COUNT, "act names");
   return n[a];
@@ -68,6 +69,11 @@ struct GenConfig {
   bool     rtl_epochs = false;     // (unused; epochs are drawn the same everywhere)
 };
 
+// Apply one generated access to a model.
+inline void apply(Model& m, const Write& w) {
+  if (w.read) m.read(w.addr, w.issuer); else m.write(w.addr, w.value, w.issuer);
+}
+
 class Generator {
 public:
   Generator(const GenConfig& g, uint64_t seed) : g_(g), rng_(seed) {}
@@ -82,7 +88,10 @@ public:
     std::vector<Pending> pend;
     const uint32_t n = range(g_.min_actions, g_.max_actions);
     pick_tenants();
-    auto emit = [&](const Write& w) { out.push_back(w); shadow.write(w.addr, w.value, w.issuer); };
+    auto emit = [&](const Write& w) {
+      out.push_back(w);
+      if (w.read) shadow.read(w.addr, w.issuer); else shadow.write(w.addr, w.value, w.issuer);
+    };
     for (uint32_t i = 0; i < n || !pend.empty(); ++i) {
       // Continue a pending (cut) action, or start a new one.
       if (!pend.empty() && (i >= n || coin(0.5))) {
@@ -297,8 +306,12 @@ private:
       v = stage_all(t, base, size, t, perms(), coin(0.5) ? perms() : 0, epoch_near(cur), grantee,
                     (1u << (g_.tenants + (rng_() % 8))) | (coin(0.5) ? (1u << other(t)) : 0), 0);
       commit(v, t); break;
-    case H_LEAVE_OTHER:
-      v = {{R_BUF_BASE, base, t, 0}, {R_BUF_SIZE, size, t, 0}, {R_BUF_LEAVE, other(t), t, 0}}; break;
+    case H_LEAVE_OTHER: {   // name a tenant that could leave: a co-owner of a joint granule
+      uint32_t o = other(t);
+      auto oc = find(m, o, 1);
+      if (!oc.empty() && coin(0.7)) aligned(&base, &size, pick(oc), 1);
+      v = {{R_BUF_BASE, base, t, 0}, {R_BUF_SIZE, size, t, 0}, {R_BUF_LEAVE, o, t, 0}}; break;
+    }
     case H_LEAVE_NONOWNER: {
       if (!others.empty()) aligned(&base, &size, pick(others), 1);
       v = {{R_BUF_BASE, base, t, 0}, {R_BUF_SIZE, size, t, 0}, {R_BUF_LEAVE, t, t, 0}}; break;
@@ -345,6 +358,9 @@ private:
       if (coin(0.7)) commit(v, t); else v.push_back({R_BUF_LEAVE, t, t, 0});
       break;
     }
+    case H_WINDOW_READ:   // a tenant tries to read the checker's state back
+      v = {{uint32_t(R_WIN_BEGIN + rng_() % (R_WIN_END - R_WIN_BEGIN)), 0, t, 0, true}};
+      break;
     case A_MINIMAL_STAGE: {   // whatever was never staged keeps its reset value
       std::vector<Write> all = stage_all(t, base, size, t, perms(), coin(0.5) ? perms() : 0,
                                          epoch_near(cur), grantee, 0, coin(0.3));
