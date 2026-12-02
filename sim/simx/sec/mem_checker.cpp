@@ -730,6 +730,18 @@ private:
      || (uint64_t(c.size) & granule_mask) != 0)
       ++perf_stats_.claims_unaligned;
 
+    // Self-alias (F1, dcr-fuzz): the pre-pass below compares each granule
+    // with the store as it was before this claim, so two granules of the
+    // SAME claim that index one entry would both pass, and the write pass
+    // would leave the earlier one unclaimed (default perms) with the claim
+    // reported installed. Consecutive ids collide modulo a power-of-two store
+    // exactly when the claim spans more granules than the store has entries,
+    // so such a claim is refused whole, as an alias.
+    if (last - first + 1 > uint64_t(header_mask_) + 1) {
+      ++perf_stats_.claims_aliased;
+      return;
+    }
+
     // Pre-pass: refuse before mutating anything.
     for (uint64_t id = first; id <= last; ++id) {
       const StoreEntry& entry = header_store_[id & header_mask_];
