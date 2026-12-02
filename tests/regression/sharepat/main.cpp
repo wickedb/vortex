@@ -4,6 +4,32 @@
 #include <vortex2.h>
 #include "common.h"
 
+// -g k: every buffer spans k granules, and every claim, grant and leave covers
+// the whole range. The setup writes are per operation, not per granule or
+// byte; the checker installs one header per granule.
+static unsigned gran = 1;
+#define REGION (gran * BUF_BYTES)
+#undef IMG_ADDR
+#undef LBL_ADDR
+#undef WTS_ADDR
+#undef PRED_ADDR
+#undef AGG_ADDR
+#undef OUT1_ADDR
+#undef OWN0_ADDR
+#undef OWN1_ADDR
+#undef OWN2_ADDR
+#undef PRED2_ADDR
+#define IMG_ADDR   (0x90000000u + 0u * REGION)
+#define LBL_ADDR   (0x90000000u + 1u * REGION)
+#define WTS_ADDR   (0x90000000u + 2u * REGION)
+#define PRED_ADDR  (0x90000000u + 3u * REGION)
+#define AGG_ADDR   (0x90000000u + 4u * REGION)
+#define OUT1_ADDR  (0x90000000u + 5u * REGION)
+#define OWN0_ADDR  (0x90000000u + 6u * REGION)
+#define OWN1_ADDR  (0x90000000u + 7u * REGION)
+#define OWN2_ADDR  (0x90000000u + 8u * REGION)
+#define PRED2_ADDR (0x90000000u + 9u * REGION)
+
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -31,18 +57,19 @@ std::string data_dir   = MEDVAL_DATA_DIR;
 
 void parse_args(int argc, char** argv) {
     int c;
-    while ((c = getopt(argc, argv, "p:n:d:h")) != -1) {
+    while ((c = getopt(argc, argv, "p:n:d:g:h")) != -1) {
         switch (c) {
             case 'p': pattern    = std::atoi(optarg); break;
             case 'n': num_images = std::atoi(optarg); break;
             case 'd': data_dir   = optarg;            break;
+            case 'g': gran       = std::atoi(optarg); break;
             default:
-                std::printf("Usage: [-p 2|3|4] [-n images (<= %u)] [-d data dir] [-h]\n", MAX_IMAGES);
+                std::printf("Usage: [-p 2|3|4] [-n images (<= %u)] [-g granules per buffer (1..16)] [-d data dir] [-h]\n", MAX_IMAGES);
                 std::exit(c == 'h' ? 0 : -1);
         }
     }
-    if (num_images == 0 || num_images > MAX_IMAGES || pattern < 2 || pattern > 4) {
-        std::printf("sharepat: -p must be 2..4 and -n 1..%u\n", MAX_IMAGES);
+    if (num_images == 0 || num_images > MAX_IMAGES || pattern < 2 || pattern > 4 || gran < 1 || gran > 16) {
+        std::printf("sharepat: -p must be 2..4, -g 1..16 and -n 1..%u\n", MAX_IMAGES);
         std::exit(-1);
     }
 }
@@ -71,7 +98,7 @@ void finish(vx_queue_h q) { CHECK(vx_queue_finish(q, VX_TIMEOUT_INFINITE)); }
 void claim(vx_queue_h q, uint32_t base, uint32_t owner, uint32_t joint,
            uint32_t grant, uint32_t grantee, uint32_t confined) {
     dcr(q, DCR_CHECKER_BUF_BASE,     base);
-    dcr(q, DCR_CHECKER_BUF_SIZE,     BUF_BYTES);
+    dcr(q, DCR_CHECKER_BUF_SIZE,     base >= 0xF0000000u ? BUF_BYTES : REGION);   // the stack granule stays one
     dcr(q, DCR_CHECKER_BUF_OWNER,    owner);
     dcr(q, DCR_CHECKER_BUF_PERMS,    CHECKER_PERM_R | CHECKER_PERM_W);
     dcr(q, DCR_CHECKER_BUF_SHARED,   grant);
@@ -84,7 +111,7 @@ void claim(vx_queue_h q, uint32_t base, uint32_t owner, uint32_t joint,
 
 void leave(vx_queue_h q, uint32_t base, uint32_t tenant) {
     dcr(q, DCR_CHECKER_BUF_BASE,  base);
-    dcr(q, DCR_CHECKER_BUF_SIZE,  BUF_BYTES);
+    dcr(q, DCR_CHECKER_BUF_SIZE,  REGION);
     dcr(q, DCR_CHECKER_BUF_LEAVE, tenant);
 }
 
@@ -108,7 +135,7 @@ void launch(vx_queue_h q, vx_kernel_h kern, const kernel_arg_t& a, uint32_t thre
 std::vector<vx_buffer_h> bufs;
 vx_buffer_h buf(uint32_t addr) {
     vx_buffer_h b;
-    CHECK(vx_buffer_reserve(dev, addr, BUF_BYTES, VX_MEM_READ_WRITE, &b));
+    CHECK(vx_buffer_reserve(dev, addr, REGION, VX_MEM_READ_WRITE, &b));
     bufs.push_back(b);
     return b;
 }
@@ -219,7 +246,7 @@ int main(int argc, char** argv) {
         std::printf("FAIL: data in %s does not match n=%u hidden=%u\n", data_dir.c_str(), n, hidden);
         return 1;
     }
-    std::printf("sharepat: pattern=%u n=%u hidden=%u\n", pattern, n, hidden);
+    std::printf("sharepat: pattern=%u n=%u hidden=%u granules_per_buffer=%u\n", pattern, n, hidden, gran);
 
     // Host reference: predictions and the aggregate an honest run produces.
     const float* w = reinterpret_cast<const float*>(wts.data());
