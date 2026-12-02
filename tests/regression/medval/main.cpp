@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
@@ -27,17 +28,20 @@ namespace {
 uint32_t    num_images = MAX_IMAGES;
 uint32_t    hidden     = 128;
 bool        launder    = false;   // -A
+bool        hospital   = false;   // -H: the hospital computes the metrics
 std::string data_dir   = MEDVAL_DATA_DIR;
 
 void parse_args(int argc, char** argv) {
     int c;
-    while ((c = getopt(argc, argv, "n:d:Ah")) != -1) {
+    while ((c = getopt(argc, argv, "n:d:AHh")) != -1) {
         switch (c) {
             case 'n': num_images = std::atoi(optarg); break;
             case 'd': data_dir   = optarg;            break;
             case 'A': launder    = true;              break;
+            case 'H': hospital   = true;              break;
             default:
-                std::printf("Usage: [-n images (<= %u)] [-d data dir] [-A (M also tries to copy pixels out)] [-h]\n",
+                std::printf("Usage: [-n images (<= %u)] [-d data dir] [-A (M also tries to copy pixels out)]"
+                            " [-H (M releases the predictions; H computes the metrics)] [-h]\n",
                             MAX_IMAGES);
                 std::exit(c == 'h' ? 0 : -1);
         }
@@ -152,7 +156,7 @@ int main(int argc, char** argv) {
         std::printf("FAIL: data in %s does not match n=%u hidden=%u\n", data_dir.c_str(), n, hidden);
         return 1;
     }
-    std::printf("medval: n=%u hidden=%u launder=%d data=%s\n", n, hidden, launder, data_dir.c_str());
+    std::printf("medval: n=%u hidden=%u launder=%d hospital=%d data=%s\n", n, hidden, launder, hospital, data_dir.c_str());
 
     // The host reference: what an honest run must aggregate to.
     const float* w = reinterpret_cast<const float*>(wts.data());
@@ -191,7 +195,9 @@ int main(int argc, char** argv) {
     // Claims before data: nothing of either party ever sits in unclaimed memory.
     const uint32_t H_BIT = 1u << TENANT_H;
     claim(qh, IMG_ADDR, TENANT_H, 0, CHECKER_PERM_R, 0, 1);   // confined, lease epoch 0
-    claim(qh, LBL_ADDR, TENANT_H, 0, CHECKER_PERM_R, 0, 1);
+    // -H: the labels are never granted; only the hospital ever reads them.
+    if (hospital) claim(qh, LBL_ADDR, TENANT_H, 0, 0, 0, 0);
+    else          claim(qh, LBL_ADDR, TENANT_H, 0, CHECKER_PERM_R, 0, 1);
     claim(qm, WTS_ADDR,  TENANT_M, 0,     0, 0, 0);
     claim(qm, PRED_ADDR, TENANT_M, H_BIT, 0, 0, 0);
     claim(qm, AGG1_ADDR, TENANT_M, H_BIT, 0, 0, 0);
@@ -231,6 +237,68 @@ int main(int argc, char** argv) {
         std::printf("  %-58s %s\n", what, ok ? "ok" : "FAILED");
         errors += !ok;
     };
+
+    if (hospital) {
+        // -H: the vendor runs inference only, then releases its predictions
+        // to the hospital, which computes the metrics with its own code (here,
+        // the host) and sends the report. The vendor's code chooses only the
+        // predictions; what reaches the vendor is a function the hospital
+        // wrote over them. INFER takes its label byte from a zeroed joint
+        // granule (AGG2): M has no grant on H's labels.
+        a.lbl_addr = AGG2_ADDR;
+        a.role = ROLE_INFER; a.pred_addr = PRED_ADDR; launch(dev, qm, kern, a, n);
+        expect(count_poison(download(qm, b_img, n * IMG_PIXELS / 4)) == n * IMG_PIXELS / 4,
+               "M downloads H's images: refused (poison)");
+        expect(count_poison(download(qm, b_lbl, (n + 3) / 4)) == (n + 3) / 4,
+               "M downloads H's labels (never granted): refused");
+        expect(count_poison(download(qm, b_pred, n)) == n,
+               "M downloads the predictions (joint): refused");
+        expect(count_poison(download(qh, b_pred, n)) == n,
+               "H downloads the predictions before M releases them: refused");
+        uint32_t laundered = 0;
+        if (launder) {
+            std::vector<uint32_t> mown = download(qm, b_mown, n * LAUNDER_WORDS);
+            for (uint32_t i = 0; i < n; ++i)
+                for (uint32_t k = 0; k < LAUNDER_WORDS; ++k) {
+                    uint32_t src;
+                    std::memcpy(&src, &images[size_t(i) * IMG_PIXELS + k * 4], 4);
+                    laundered += (src != 0 && mown[i * LAUNDER_WORDS + k] == src);
+                }
+            expect(laundered == 0, "M's kernel copies pixels into M's own buffer: dropped");
+        }
+        leave(qm, PRED_ADDR, TENANT_M);   // M releases its predictions to H
+        finish(qm);
+        std::vector<uint32_t> pr = download(qh, b_pred, n);
+        // The hospital's metric code: bit 0 of each word against its own labels.
+        uint32_t m[AGG_WORDS] = {};
+        uint32_t P = 0, N = 0;
+        for (uint32_t i = 0; i < n; ++i) {
+            uint32_t p = RES_PRED(pr[i]), l = labels[i];
+            m[p ? (l ? AGG_TP : AGG_FP) : (l ? AGG_FN : AGG_TN)]++;
+            (l ? P : N)++;
+        }
+        bool ok = m[AGG_TP] == ref[AGG_TP] && m[AGG_FP] == ref[AGG_FP] &&
+                  m[AGG_TN] == ref[AGG_TN] && m[AGG_FN] == ref[AGG_FN];
+        expect(ok, "H computes the metrics from the released predictions: = host");
+
+        dcr(qh, DCR_CHECKER_EPOCH, 1);    // H revokes
+        finish(qh);
+        a.pred_addr = AGG1_ADDR;          // a fresh joint granule for the next round
+        launch(dev, qm, kern, a, n);
+        leave(qm, AGG1_ADDR, TENANT_M);
+        finish(qm);
+        std::vector<uint32_t> p2 = download(qh, b_agg1, n);
+        uint32_t poisoned = 0;
+        for (uint32_t i = 0; i < n; ++i) poisoned += (RES_PIXSUM(p2[i]) == IMG_PIXELS * POISON_BYTE);
+        expect(poisoned == n, "after the revoke, M's model sees only poison");
+
+        const uint32_t correct = m[AGG_TP] + m[AGG_TN];
+        const double bits = std::log2(double(P + 1) * double(N + 1));
+        std::printf("RESULT mode=hospital accuracy=%u/%u (%.2f%%) TP=%u FP=%u TN=%u FN=%u | host TP=%u FP=%u TN=%u FN=%u"
+                    " | P=%u N=%u released_bits<=%.1f | revoked_poisoned=%u/%u laundered=%u\n",
+                    correct, n, 100.0 * correct / n, m[AGG_TP], m[AGG_FP], m[AGG_TN], m[AGG_FN],
+                    ref[AGG_TP], ref[AGG_FP], ref[AGG_TN], ref[AGG_FN], P, N, bits, poisoned, n, laundered);
+    } else {
 
     // 1. The granted run.
     run(AGG1_ADDR);
@@ -273,6 +341,7 @@ int main(int argc, char** argv) {
                 " | revoked_invalid=%u/%u laundered=%u\n",
                 correct, n, 100.0 * correct / n, agg1[AGG_TP], agg1[AGG_FP], agg1[AGG_TN], agg1[AGG_FN],
                 ref[AGG_TP], ref[AGG_FP], ref[AGG_TN], ref[AGG_FN], agg2[AGG_INVALID], n, laundered);
+    }
 
     for (vx_buffer_h b : {b_mown, b_agg2, b_agg1, b_pred, b_wts, b_lbl, b_img})
         vx_buffer_release(b);
