@@ -2,11 +2,11 @@
 # file vcu118/2.3, part0_pins.xml). Only applied when BOARD=1.
 
 # 250 MHz differential system clock (default_250mhz_clk1)
-set_property PACKAGE_PIN E12 [get_ports clk_250_p]
-set_property PACKAGE_PIN D12 [get_ports clk_250_n]
-set_property IOSTANDARD DIFF_SSTL12 [get_ports clk_250_p]
-set_property IOSTANDARD DIFF_SSTL12 [get_ports clk_250_n]
-create_clock -name clk_250 -period 4.000 [get_ports clk_250_p]
+set_property PACKAGE_PIN E12 [get_ports clk_250_clk_p]
+set_property PACKAGE_PIN D12 [get_ports clk_250_clk_n]
+set_property IOSTANDARD DIFF_SSTL12 [get_ports clk_250_clk_p]
+set_property IOSTANDARD DIFF_SSTL12 [get_ports clk_250_clk_n]
+create_clock -name clk_250 -period 4.000 [get_ports clk_250_clk_p]
 
 # CPU_RESET push button, active high
 set_property PACKAGE_PIN L19 [get_ports cpu_reset]
