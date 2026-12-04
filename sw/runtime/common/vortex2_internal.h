@@ -242,7 +242,7 @@ public:
     // Post one CMD_LAUNCH to the ring, commit Q_TAIL, and wait for
     // Q_SEQNUM. Synchronous. Followed by an implicit CMD_CACHE_FLUSH so
     // the host observes coherent results (see cp_submit_cache_flush).
-    vx_result_t cp_submit_launch();
+    vx_result_t cp_submit_launch(bool flush_caches = true);
 
     // Post one CMD_LAUNCH_QMD: the CP reads the KMU descriptor (a
     // {count,(dcr_addr,value)...} list the caller staged to device memory at
