@@ -63,6 +63,15 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 			dst[k] = src[k];
 		break;
 	}
+	case ROLE_SUM: {      // the consumer: per-thread partial sums of the shared buffer
+		auto src = reinterpret_cast<const uint32_t*>(arg->src_addr);
+		auto dst = reinterpret_cast<volatile uint32_t*>(arg->dst_addr);
+		uint32_t acc = 0;
+		for (uint32_t k = idx; k < arg->count; k += arg->nthreads)
+			acc += src[k];
+		if (idx < arg->nthreads) dst[idx] = acc;
+		break;
+	}
 	default: if (idx < arg->num_images) infer(arg, idx); break;
 	}
 }

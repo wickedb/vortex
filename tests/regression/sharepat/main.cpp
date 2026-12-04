@@ -54,6 +54,7 @@ namespace {
 uint32_t    pattern    = 2;
 uint32_t    num_images = 32;
 uint32_t    hidden     = 128;
+uint32_t    share_bytes = 65536;   // -s: payload for -c share-*
 std::string data_dir   = MEDVAL_DATA_DIR;
 // -c ours|ttp: cost mode for pattern 2, honest workflow only (no attacks).
 //   ours: M runs on H's confined query in place.
@@ -63,13 +64,14 @@ std::string cost_mode;
 
 void parse_args(int argc, char** argv) {
     int c;
-    while ((c = getopt(argc, argv, "p:n:d:g:c:h")) != -1) {
+    while ((c = getopt(argc, argv, "p:n:d:g:c:s:h")) != -1) {
         switch (c) {
             case 'p': pattern    = std::atoi(optarg); break;
             case 'n': num_images = std::atoi(optarg); break;
             case 'd': data_dir   = optarg;            break;
             case 'g': gran       = std::atoi(optarg); break;
             case 'c': cost_mode  = optarg;            break;
+            case 's': share_bytes = std::atoi(optarg); break;
             default:
                 std::printf("Usage: [-p 2|3|4] [-n images (<= %u)] [-g granules per buffer (1..16)] [-d data dir] [-h]\n", MAX_IMAGES);
                 std::exit(c == 'h' ? 0 : -1);
@@ -318,6 +320,83 @@ int main(int argc, char** argv) {
     };
 
     CHECK(vx_device_open(0, &dev));
+
+    if (cost_mode.rfind("share-", 0) == 0) {
+        // ---- Sharing-only microbenchmark (Elasticlave Fig. 6, Honeycomb Fig. 9):
+        // producer P's buffer of share_bytes is consumed by C's kernel (a sum).
+        //   share-ours: in place, a confined read grant (no copy)
+        //   share-copy: P -> unclaimed staging -> C's private copy (2 copies, no confinement)
+        //   share-ttp:  P -> staging -> T -> staging -> C (4 copies; Elasticlave's coordinator)
+        // The consume kernel is identical in every arm; the rest is the sharing cost.
+        const std::string arm = cost_mode.substr(6);
+        if ((arm != "ours" && arm != "copy" && arm != "ttp") || share_bytes == 0 || share_bytes > BUF_BYTES || share_bytes % 4) {
+            std::printf("sharepat: -c share-ours|share-copy|share-ttp, -s bytes (multiple of 4, <= 1 MB)\n"); return -1;
+        }
+        auto R = [&](uint32_t k) { return 0x90000000u + k * REGION; };
+        const uint32_t P = 0, C = 1, T = 2, words = share_bytes / 4, nt = all_threads();
+        std::vector<uint32_t> payload(words);
+        uint32_t seed = 12345u;
+        for (auto& x : payload) { seed = seed * 1664525u + 1013904223u; x = seed; }
+        std::vector<uint32_t> expect_sum(nt, 0);
+        for (uint32_t k = 0; k < words; ++k) expect_sum[k % nt] += payload[k];
+        vx_queue_h qp = make_queue(P), qc = make_queue(C);
+        Slot sp = load(qp, P), sc = load(qc, C);
+        vx_buffer_h b_src = buf(R(0)), b_out = buf(R(1));
+        uint32_t consume_src = R(0);
+        phase_writes = dcr_writes;
+        if (arm == "ours") {
+            claim(qp, R(0), P, 0, CHECKER_PERM_R, C, 1);          // confined read grant to C
+            claim(qc, R(1), C, 1u << P, 0, 0, 0);                  // C's output, {C, P}
+            claim(qc, STACK_GRANULE, C, 1u << P, 0, 0, 0);
+        } else {
+            claim(qp, R(0), P, 0, 0, 0, 0);
+            claim(qc, R(1), C, 0, 0, 0, 0);
+            claim(qc, R(2), C, 0, 0, 0, 0);                        // C's private copy
+            if (arm == "ttp") { vx_queue_h qt0 = make_queue(T); claim(qt0, R(4), T, 0, 0, 0, 0); finish(qt0); vx_queue_release(qt0); }
+            buf(R(2)); buf(R(3)); buf(R(4)); buf(R(5));
+        }
+        finish(qp); finish(qc);
+        const uint32_t setup_writes = dcr_writes - phase_writes;
+        CHECK(vx_enqueue_write(qp, b_src, 0, payload.data(), share_bytes, 0, nullptr, nullptr));
+        finish(qp);
+        phase_cyc = kernel_cycles();
+        const uint64_t c0 = phase_cyc;
+        if (arm == "copy") {
+            cost_copy(qp, P, sp.kern, R(0), R(3), share_bytes);   // P -> staging
+            cost_copy(qc, C, sc.kern, R(3), R(2), share_bytes);   // staging -> C
+            consume_src = R(2);
+            cost_phase("copies");
+        } else if (arm == "ttp") {
+            vx_queue_h qt = make_queue(T);
+            Slot st = load(qt, T);
+            cost_copy(qp, P, sp.kern, R(0), R(3), share_bytes);   // P -> staging
+            cost_copy(qt, T, st.kern, R(3), R(4), share_bytes);   // staging -> T
+            cost_copy(qt, T, st.kern, R(4), R(5), share_bytes);   // T -> staging
+            cost_copy(qc, C, sc.kern, R(5), R(2), share_bytes);   // staging -> C
+            consume_src = R(2);
+            cost_phase("copies");
+            vx_kernel_release(st.kern); vx_module_release(st.mod); vx_queue_release(qt);
+        }
+        const uint64_t share_cyc = kernel_cycles() - c0;
+        const uint32_t pre_changes = tenant_changes;
+        kernel_arg_t a{};
+        a.role = ROLE_SUM; a.src_addr = consume_src; a.dst_addr = R(1); a.count = words; a.nthreads = nt;
+        cost_launch(qc, C, sc.kern, a, nt);
+        cost_phase("C consumes");
+        const uint64_t consume_cyc = kernel_cycles() - c0 - share_cyc;
+        uint32_t rel_writes = 0;
+        vx_queue_h qd = qc;
+        if (arm == "ours") { uint32_t w0 = dcr_writes; leave(qc, R(1), C); finish(qc); rel_writes = dcr_writes - w0; qd = qp; }
+        std::vector<uint32_t> got = download(qd, b_out, nt);
+        expect(got == expect_sum, "C's sums over the shared buffer match the host");
+        std::printf("SHARE arm=%s bytes=%u share_cycles=%llu consume_cycles=%llu tenant_changes=%u bytes_copied=%llu setup_dcr_writes=%u release_dcr_writes=%u\n",
+                    arm.c_str(), share_bytes, (unsigned long long)share_cyc, (unsigned long long)consume_cyc,
+                    pre_changes, (unsigned long long)bytes_copied, setup_writes, rel_writes);
+        for (Slot x : {sp, sc}) { vx_kernel_release(x.kern); vx_module_release(x.mod); }
+        vx_queue_release(qc); vx_queue_release(qp);
+        cost_mode.clear();
+        pattern = 0;
+    }
 
     if (!cost_mode.empty()) {
         // ---- Cost of pattern 2 (private inference), ours vs the TTP baseline. ----

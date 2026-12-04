@@ -72,6 +72,7 @@
 #define ROLE_REDUCE 1   // agg = counts over pred (labels from pred)
 #define ROLE_SCORE  2   // agg = counts of pred bit vs lbl[i] (labels from lbl)
 #define ROLE_COPY   3   // dst[k] = src[k], k < count words, all threads
+#define ROLE_SUM    4   // dst[t] = sum of src[k], k = t mod nthreads (sharing microbenchmark)
 
 typedef struct {
 	uint32_t num_images;
