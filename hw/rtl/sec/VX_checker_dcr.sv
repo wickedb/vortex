@@ -309,6 +309,16 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     // store capacity to reach it at all.
     wire scan_alias_conflict = probe_occupied && !probe_claimed;
 
+    // SELF-ALIAS (F1, dcr-fuzz): SCAN compares each granule with the store as
+    // it was before this claim, so two granules of the SAME claim that index
+    // one entry would both pass and WRITE would leave the earlier one
+    // unclaimed (default perms) with the claim counted installed. Consecutive
+    // ids collide modulo the power-of-two store exactly when the claim spans
+    // more granules than there are entries: refused whole, as an alias.
+    // Constant-false at the design point (TAG_W == 0).
+    wire p_span_alias = (CHK_TAG_W != 0) && !p_leave
+                     && ((64'(p_last) - 64'(p_first)) >= 64'(CHK_ENTRIES));
+
     // The setup rules per granule (kernel_identity_oct16.md S1, S2, S4; T6):
     //   claim: the granule is unclaimed (S1), or its owner set is exactly
     //          {issuer} and stays so (S4: a perms or grant change). No
@@ -396,7 +406,7 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
                         first_id     <= p_first;
                         last_id      <= p_last;
                         cur_id       <= p_first;
-                        refuse_alias <= 1'b0;
+                        refuse_alias <= p_span_alias;
                         refuse_owner <= 1'b0;
                         reclaim_acc  <= '0;
                         ins_leave    <= p_leave;
@@ -412,7 +422,9 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
                 ST_SCAN: begin
                     if (scan_alias_conflict)
                         refuse_alias <= 1'b1;
-                    if (scan_owner_conflict)
+                    // A span alias (F1) is decided before the granules,
+                    // after the per-claim grant rule, as in SimX.
+                    if (grant_refused || (scan_owner_conflict && !refuse_alias))
                         refuse_owner <= 1'b1;
                     if (scan_is_reclaim)
                         reclaim_acc <= reclaim_acc + 1;
