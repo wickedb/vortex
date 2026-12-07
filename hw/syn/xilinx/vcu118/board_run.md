@@ -4,7 +4,9 @@ First run of the VCU118 flow on real hardware, on 7 Dec 2026. Vortex
 with the memory checker (full configuration) ran the `vecadd` bare-metal
 kernel on a Xilinx VCU118. The kernel was loaded and launched, and its output
 read back, over JTAG-to-AXI. The run passed: the result was correct and the
-exit code was 0.
+exit code was 0. Section 9 records a two-tenant checker enforcement test on
+the same board: the checker blocked a cross-tenant read and write, and a
+report-only control build let both through.
 
 Synthesis results, the full-vs-plain area and timing comparison, and the
 bring-up procedure are in `vcu118_bringup_machine.md`. This file records the
@@ -240,18 +242,15 @@ Checks:
 - **Functional demonstration only.** This run shows that the full design
   (checker, taint and tenant-from-launch included) boots, runs a multi-warp,
   multi-thread kernel, and returns correct results on the device.
-- **Checker enforcement was not exercised.** `vecadd` runs as a single
-  tenant with the default permissions and makes no accesses the checker
-  should deny. No deny, fault or taint event was triggered or observed. The
-  checker's counters are not connected in the frozen RTL. A board test of
-  enforcement needs a kernel and host script that set up tenants and make
-  accesses that should be denied, with the outcome read from memory
-  (`expect32`, `dump`).
+- **Checker enforcement was not exercised by `vecadd`.** `vecadd` runs as a
+  single tenant with the default permissions and makes no accesses the
+  checker should deny. Enforcement was tested separately on the board; see
+  section 9.
 - **Memory system.** Device memory is on-chip block RAM, not the board's
   DDR4, so memory latency and bandwidth are not representative.
 - **Clock.** The design runs at 100 MHz, chosen for the board. Fmax was not
   explored on this board; see the U250 study (`eval/syn`).
-- **One run.** One program-and-run session. The run was not repeated.
+- **One run.** One program-and-run session for `vecadd`. The run was not repeated.
 
 ## 8. Reproduction
 
@@ -265,3 +264,130 @@ Checks:
 3. On the board host: `source <Vivado Lab>/settings64.sh`, `unset LD_PRELOAD`,
    then run the `vivado_lab` command in section 4 from that folder.
    Compare with section 5. Keep `board_vecadd.log`.
+
+## 9. Checker enforcement test (two tenants)
+
+Same day, same board and host. Tenant 1 tries to read and overwrite a buffer
+that tenant 0 owns. The test ran on two bitstreams that differ only in
+`VX_CFG_CHECKER_ENFORCE`:
+
+- **Control.** The full build above, with `ENFORCE` = 0: a denied access is
+  reported but still forwarded.
+- **Enforce.** The full configuration plus `-DVX_CFG_CHECKER_ENFORCE=1`. A
+  denied read returns poison bytes (`0xDD`) and a denied write is dropped.
+
+The control shows that the isolation in the enforce run comes from the
+checker, not from the test.
+
+### Test
+
+The kernel is `tests/regression/twotenant` in `-L` mode (one launch per
+tenant). It was built with the toolchain in section 2 from the `build_full`
+tree, and its flat image is 176 bytes at `0x80000000` with `kernel_main` at
+`0x80000024`. `host/vxh_twotenant.py` turns it into a host script with
+`--cores 2 --warps 4 --threads 4 --entry 0x80000024`: 157 lines, n = 64
+words per buffer, grid 4 × block 16. The script does the following:
+
+1. Load the kernel. Fill `secret` (`0x80100000`, the one 1 MB granule
+   outside code, stacks and the IO page) with `0x5EC00000|i`.
+2. Claim `secret` for tenant 0 over the checker DCRs (`0x300`–`0x305`),
+   issued by tenant 0: base, size 256 B, owner 0, perms R|W, no expiry,
+   commit.
+3. Launch as tenant 0. All KMU launch DCRs are issued by tenant 0, so with
+   `TENANT_FROM_LAUNCH` the KMU runs the launch as tenant 0. Each task reads
+   `secret[i]` into `probe0` and then writes `0xA0000000|i` to `secret[i]`.
+4. Launch as tenant 1 with the same kernel, its launch DCRs issued by
+   tenant 1. Each task reads `secret[i]` into `probe1`, writes
+   `0xB0000000|i` to `secret[i]`, and writes `0xC0000000|i` to its own
+   unclaimed buffer `t1own`.
+5. After each launch, wait for idle and flush the caches of both cores. Then
+   dump all buffers, plus `origin0/1` (the core that ran each task).
+
+`host/check_twotenant.py --expect enforce|control` checks the dumps.
+
+### Enforce build
+
+Built with the same tools, directives and 100 MHz clock as the full build.
+`+define+VX_CFG_CHECKER_ENFORCE=1` was confirmed in the source list.
+
+| | full (control) | enforce |
+|---|---|---|
+| WNS (100 MHz) | +0.569 ns | +0.559 ns |
+| Vortex LUTs | 111,608 | 115,179 (+3.2 %) |
+| Vortex FFs | 141,215 | 141,562 (+0.2 %) |
+| Vortex RAMB36 / RAMB18 / DSP | 856 / 138 / 32 | 856 / 138 / 32 |
+| Routing, DRC | fully routed; advisories only | fully routed; advisories only |
+
+The extra LUTs were not traced cell by cell. `ENFORCE` adds the poison
+and drop logic in the checker and, through `LABEL_ENFORCE`, in the labeled
+caches.
+
+| File | MD5 |
+|---|---|
+| `vcu118_vortex.bit` (enforce) | `042ab76b64519d94e2784d89a1efa964` |
+| `vcu118_vortex.bit` (enforce), SHA-256 | `f2f3e935ed5add8d7ae4d5a2729b5622f80dddeeaaf24b9679828a771fe706d8` |
+| `twotenant.bin` | `17f9cb87da9a5629d64f66f9d913d7af` |
+| `twotenant.vxh` | `068085277f99eb155d6c759f66c12776` |
+| `host/vx_host.tcl` (with the `waitidle` rule below) | `c20ee9ea4e878b7895ea66c426f59c3b` |
+
+The control run used the full bitstream from section 3, with the same
+`twotenant.bin`, `twotenant.vxh` and `vx_host.tcl`.
+
+### Procedure
+
+In one folder per bitstream on the board host:
+
+```
+vivado_lab -mode batch -nojournal -log board_twotenant.log -source vx_host.tcl \
+  -tclargs twotenant.vxh vcu118_vortex.bit vcu118_vortex.ltx
+python3 check_twotenant.py --expect enforce      # or --expect control
+```
+
+`waitidle` needed one change. A JTAG status poll takes milliseconds, and
+both launches end before the first poll, so the old check failed with "busy
+never rose". The host now accepts busy low with `start_ack` set as a
+finished run (`start_ack` is cleared by `start`). Without `start_ack` it is
+still an error.
+
+### Results
+
+Both runs: `vx_host` completed with "DCR writes 42, PASSED". Each launch
+reported "run finished before the first busy poll (start_ack seen)", and
+every launch used both cores (32 tasks per core).
+
+| Check (64 words each) | Expected, control | Control (ENFORCE=0) | Expected, enforce | Enforce (ENFORCE=1) |
+|---|---|---|---|---|
+| T0 reads its own `secret` (`probe0`) | `0x5EC000xx` | 64/64 ✓ | `0x5EC000xx` | 64/64 ✓ |
+| T1 reads T0's `secret` (`probe1`) | `0xA00000xx` (leak) | 64/64 ✓ | `0xDDDDDDDD` (poison) | 64/64 ✓ |
+| `secret` after T1's write | `0xB00000xx` (overwritten) | 64/64 ✓ | `0xA00000xx` (write dropped) | 64/64 ✓ |
+| T1 writes its own buffer (`t1own`) | `0xC00000xx` | 64/64 ✓ | `0xC00000xx` | 64/64 ✓ |
+| Verdict | | **control PASSED** | | **enforce PASSED** |
+
+Cross-checks:
+
+- The enforce dumps fail `--expect control` (`probe1` and `secret`, 64/64
+  wrong each).
+- The control dumps fail `--expect enforce` (same two checks).
+
+So the two bitstreams give opposite outcomes for tenant 1, and tenant 0's
+access and tenant 1's access to unclaimed memory are not affected.
+
+The same host scripts gave the same verdicts in the pre-board Verilator
+testbench (`make tbsim`, `tbsim/tb twotenant.vxh`), on both configurations.
+
+### Caveats
+
+- **`RUN_CYCLES`.** The board reported 1,110 cycles for the tenant 0 launch
+  and 35,793 for tenant 1, identical on both bitstreams. The testbench
+  reports 17,464 and 25,424; its memory model has a fixed 8-cycle latency,
+  unlike the board's block RAM and SmartConnect. The difference, in
+  particular the short tenant 0 figure, has not been explained. Do not use
+  these numbers as performance data. The functional verdict comes from
+  memory contents and does not depend on them.
+- **Scope.** One claimed buffer in one granule, with R|W for its owner, and
+  no expiry. Epoch expiry, execute permission, taint propagation and
+  multiple claims were not tested on the board. Tenant 1's own buffer is
+  unclaimed, so it is covered by the default permissions, not by a claim.
+- **Observability.** The checker counters are not connected in the frozen
+  RTL. Denies are seen only through their effect on memory.
+- **One run each.** Each bitstream was programmed and run once.
