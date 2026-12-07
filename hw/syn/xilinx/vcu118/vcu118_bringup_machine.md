@@ -1,0 +1,218 @@
+# VCU118: synthesis results and board bring-up
+
+Synthesis was run on the licensed machine as `SYNTH_HANDOFF.md` describes. This
+file records the results, what was different from the handoff, and how to get
+`vecadd` output from a real board.
+
+## 1. What was built
+
+| | |
+|---|---|
+| Revision | `rtl-freeze-2026-12-04` plus the XDC fix `1e18342db` (below). The build tree also held the kernel kit (`tmp/vcu118_kit/`, branch `vcu118-kit`, `2b0eb1945`), which adds only those files |
+| Tool | **Vivado 2023.1** (not 2019.2: the licensed machine has no 2019.2, and its 2020.2 has no xcvu9p device). Same version and settings for both builds |
+| Part / board | `xcvu9p-flga2104-2L-e`, board files `xilinx.com:vcu118:part0:2.3` |
+| Clock | 100 MHz (`CLK_FREQ_MHZ` default), `OPT_LEVEL=3`, `MAX_JOBS=4` |
+| Kernel image | `vecadd` from the `vcu118-kit` branch (`tmp/vcu118_kit/`), preloaded into the CODE block RAM in both builds |
+| Run time | about 1h40m per build, run one after the other |
+
+## 2. Results
+
+| | full | plain |
+|---|---|---|
+| WNS / TNS / WHS | +0.569 / 0 / +0.009 ns | +0.656 / 0 / +0.009 ns |
+| Fmax ≈ 1000/(10−WNS) | 106.0 MHz | 107.0 MHz |
+| Routing | 285,017 nets, 0 errors | 269,524 nets, 0 errors |
+| DRC | 0 critical or error | 0 critical or error |
+
+`vortex` subtree, post-route:
+
+| | LUTs | LUTRAM | FFs | RAMB36 | RAMB18 | DSP |
+|---|---|---|---|---|---|---|
+| plain | 104,754 | 13,544 | 135,432 | 824 | 106 | 32 |
+| full | 111,608 | 13,956 | 141,215 | 856 | 138 | 32 |
+| Δ full − plain | +6,854 (+6.5%) | +412 (+3.0%) | +5,783 (+4.3%) | +32 (+3.9%) | +32 (+30%) | 0 |
+
+Whole chip: full 133,649 LUTs and 1,754 RAMB36 (81%); plain 126,785 LUTs and
+1,722 RAMB36. Most of the whole-chip block RAM is the board's memory windows.
+SmartConnect differs by 8 LUTs between the builds, so the harness is the same.
+The split per component (L2, L3, sockets, checkers) still has to be taken from
+`utilization_impl.rpt`.
+
+Reports, per tree, in `build_{full,plain}/hw/syn/xilinx/vcu118/` on the
+licensed machine: `utilization_synth.rpt`, `utilization_impl.rpt`,
+`timing.rpt`, `route.rpt`, `drc.rpt`. The board bitstream is the full build's
+`vcu118_vortex.bit` + `vcu118_vortex.ltx`.
+
+### Timing: full vs plain
+
+**The whole-design critical path is in the board harness in both builds.** A
+`code_ctrl` address register drives the address pins of the 2 MB CODE block
+RAM, with 0 logic levels and about 99% wire delay:
+
+| | worst path | data delay (wire) | WNS |
+|---|---|---|---|
+| full | `code_ctrl …bram_addr_int_reg[6]_replica_1` → `code_mem ramloop[384]` ADDR | 9.28 ns (9.20) | +0.569 |
+| plain | `code_ctrl …bram_addr_int_reg[9]` → `code_mem ramloop[280]` ADDR | 9.14 ns (9.05) | +0.656 |
+
+The harness RTL is the same in both builds, so the 106 vs 107 MHz difference
+is placement on that path. These runs were constrained at 100 MHz, and Vivado
+does not improve a path once it meets that target, so slack beyond it is not a
+measure of Fmax.
+
+**Inside Vortex**, from the 1,000 worst paths that start and end in `vortex`:
+
+| | worst slack | ≈ Fmax | paths through checker/taint logic |
+|---|---|---|---|
+| full | +0.736 ns | 107.9 MHz | 0 of 1000 |
+| plain | +1.845 ns | 122.6 MHz | 0 of 1000 |
+
+"Through checker/taint logic" means a cell or net on the path whose name
+matches the checker and taint signals: taint, tenant, chk, checker, scrub,
+epoch, sec_.
+
+The full build's worst Vortex path also exists in the plain design. It runs
+from the L3 memory-response crossbar
+(`…mem_rsp_xbar/…out_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg`) to the
+L3 bank's fill buffer (`g_banks[0].bank/fbuf_data_r`):
+
+| same path | driver location | fanout | slack |
+|---|---|---|---|
+| full | SLICE_X118Y343, about 100 rows from its loads | 564 | +0.736 (1 LUT, 8.73 ns wire) |
+| plain | SLICE_X56Y440, next to its loads | 531 | +5.927 |
+
+The logic depth is the same; only the driver's placement differs. The checker
+may have contributed to that placement: the full build has +16 L3 block RAMs
+(530 → 546), +33 loads on this net, and taint logic in the cache banks, LSU,
+fetch and KMU. One run per configuration can't separate that from placement
+noise.
+
+**What the data supports:** the checker adds no logic to any timing-critical
+path. In both builds the overall critical path is in the board harness, and
+the 1 MHz difference is placement on a path whose RTL is the same in both.
+
+**What it does not support:** "the checker has no Fmax impact", or using
+106/107 MHz as an Fmax comparison. For Fmax, use the U250 study (`eval/syn`).
+Backing the placement argument on this board would take several
+implementation runs per configuration with different placer directives.
+
+## 3. Problems found, and what was done
+
+1. **XDC clock port names (flow bug, fixed in `1e18342db`).** `vcu118.xdc`
+   constrained `clk_250_p/n`, but the block design exports the `clk_250`
+   interface as `clk_250_clk_p/n`. The 250 MHz input had no pin or IOSTANDARD,
+   and `write_bitstream` failed DRC (NSTD-1, UCIO-1) after routing. The pins
+   (E12/D12, DIFF_SSTL12) were checked against the 2.3 board file.
+2. **`LD_PRELOAD` breaks block designs (machine setup).** On the licensed
+   machine, `/scratch1/ci_tools.sh` (sourced from `~/.bashrc`) exports
+   `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libtcl8.6.so`. Vivado then runs on the
+   system Tcl and `create_bd_*` fails with `can't find package math::bignum`.
+   Run `unset LD_PRELOAD` before sourcing `settings64.sh`. Check any other
+   machine for the same thing.
+3. **Plain build: Vivado segfault after implementation (tool crash).** The
+   implementation run finished (routed, bitstream written), then the parent
+   Vivado crashed in `open_run impl_1` with an empty crash log. The reports
+   were made from `impl_1/design_1_wrapper_routed.dcp` with the same report
+   commands as `project.tcl` (`post_impl.tcl` in the plain tree). WNS/TNS/WHS
+   match the run's own `design_1_wrapper_timing_summary_routed.rpt`. Flow not
+   changed. The full build did not crash.
+4. **Remaining critical warnings, harmless:**
+   - `BD 41-237 MASTER_TYPE` on the three block RAMs: they are `Stand_Alone`
+     next to `axi_bram_ctrl`.
+   - `Constraints 18-1055/1056`: the XDC `create_clock` on `clk_250_clk_p`
+     overrides the one from the block design. Both are 4.000 ns.
+
+## 4. Board bring-up: getting vecadd output
+
+### Do you need JTAG? Yes.
+
+In this design, JTAG is the only way in and out:
+
+- **Programming.** The bitstream is loaded over the board's USB-JTAG. A
+  flash boot image would avoid this, but writing the flash also goes over
+  JTAG, and the flow has no flash step.
+- **Starting the run.** `vx_vcu118_ctrl` comes out of reset with
+  `CTRL.vx_reset = 1`, so Vortex is held in reset even though `vecadd` is
+  preloaded. Releasing reset, writing the launch DCRs and pulsing `start`
+  all go through the JTAG-to-AXI master.
+- **Seeing output.** There is no UART or PCIe (see below). `vx_printf` writes to a ring
+  buffer (COUT) in the LOW block RAM, and the exit code goes to `0x8348`. The
+  host reads both over JTAG-to-AXI. Without JTAG, the only sign of life is
+  GPIO_LED_0 (busy), and it never lights because reset is never released.
+
+### Where prints appear (no UART, no baud rate)
+
+Kernel prints do **not** come out on a serial port, so gtkterm or PuTTY will
+show nothing. The VCU118's USB-UART (the CP2105 port) is not connected in this
+design: the only top-level ports are `clk_250_clk_p/n`, `cpu_reset` and
+`led_busy`.
+
+`vx_printf` writes into the COUT ring in the LOW block RAM. During `waitidle`,
+`vx_host.tcl` polls that ring over JTAG-to-AXI and prints each completed line
+to the Vivado console, prefixed with the slot that wrote it (`#<slot>: ...`).
+The same lines go to `board_vecadd.log`. Printing is slow (each poll is a JTAG
+transaction), but `vecadd` prints only a few lines.
+
+A real UART would need a board-harness change: for example an AXI UART Lite
+on the SmartConnect, pinned to the USB-UART, with something to move the COUT
+ring to it. Nothing under `hw/rtl` would change. That is not in this flow.
+
+The cable is the VCU118's own USB-JTAG (micro-USB, Digilent FTDI on the
+board). No external pod is needed. JTAG access needs no Vivado licence;
+Vivado Lab Edition is enough.
+
+### Steps
+
+On the machine the board is plugged into, with the board powered and USB-JTAG
+connected:
+
+1. Copy the board bundle `vcu118_board_bundle.tar.gz` from the licensed
+   machine (`/scratch1/shyer/`) and unpack it. It holds `vcu118_vortex.bit`,
+   `vcu118_vortex.ltx` (both from the full build), `vecadd.bin`, `vecadd.vxh`,
+   `vx_host.tcl`, `run_vecadd.sh`, this file and `MD5SUMS`. Check the files
+   with `md5sum -c MD5SUMS`. `vx_host.tcl` needs nothing else from the repo.
+
+   **No licence is needed.** Programming the device and JTAG-to-AXI
+   (`hw_axi`) are Hardware Manager functions, and they do not check out a
+   licence. Full Vivado with no licence, or the free Vivado Lab Edition, both
+   work. Use 2023.1 or newer to match the build.
+2. Check that the board can be seen: start `hw_server`, then in Vivado
+   (or Vivado Lab) Hardware Manager, *Open Target → Auto Connect*. You should
+   see an `xcvu9p` device. On Linux, the Digilent/Xilinx cable drivers must be
+   installed (`<vivado>/data/xicom/cable_drivers/lin64/install_script`).
+3. Run `./run_vecadd.sh` from the bundle folder, which does the same as:
+   ```
+   unset LD_PRELOAD    # see section 3.2
+   vivado -mode batch -nojournal -log board_vecadd.log \
+     -source <path>/host/vx_host.tcl -tclargs vecadd.vxh vcu118_vortex.bit vcu118_vortex.ltx
+   ```
+   This is what `make board-run KERNEL=vecadd` runs from a configured tree.
+   With Vivado Lab, use `vivado_lab` for `vivado`.
+4. What `vx_host.tcl` does:
+   - it programs the device and finds the JTAG-to-AXI master;
+   - `vx_selftest`: reads the control ID (`0x56583138`, "VX18"), sets the
+     burst word order, and writes then reads every memory window;
+   - it replays `vecadd.vxh`: holds reset, loads `vecadd.bin` at
+     `0x80000000`, clears COUT, releases reset, writes the launch DCRs,
+     `start`, waits for `busy` to fall while printing COUT, flushes the
+     caches, and checks the exit code.
+5. Success: lines like `>> Starting host part of the code in hostless mode`,
+   the `src0`/`src1` buffer dumps and `[+] I am thread ...` in the output,
+   `exitcode 0`, and Vivado exiting with status 0. Keep `board_vecadd.log`.
+
+### If it fails
+
+The host script has never run on hardware, so this first session is bring-up.
+
+| Symptom | Look at |
+|---|---|
+| No `xcvu9p` in the hardware manager | cable drivers, USB cable, board power, `hw_server` running |
+| `no JTAG-to-AXI master found` | wrong bitstream, or the `.ltx` was not passed |
+| ID read wrong | the clock is not running: `clk_wiz` locked? CPU_RESET (L19) held? |
+| Window check fails | burst word order: `vx_selftest` should settle it; check its output |
+| Hangs in `waitidle` | GPIO_LED_0 stays on: Vortex is running but not finishing. Dump LOW memory around COUT and `0x8348` |
+| Exit code not 0 | read COUT (`dump`) and compare with the Verilator testbench (`make tbrun KERNEL=vecadd`) |
+
+`vx_host.tcl` connects to `hw_server` on `localhost:3121`. If the board is on
+another machine, either run Vivado there, or tunnel the port
+(`ssh -L 3121:localhost:3121 <board-host>` with `hw_server` running on the
+board host) and run the script where the files are.
