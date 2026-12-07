@@ -68,6 +68,9 @@ RTL_INCLUDE += -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/c
 RTL_INCLUDE += -I$(RTL_DIR)/fpu
 RTL_INCLUDE += -I$(SRC_DIR)
 RTL_PKGS     = $(RTL_DIR)/sec/VX_sec_pkg.sv
+# Verilator needs every package a package imports, in order; gen_sources.sh
+# finds them itself, so the synthesis source list keeps RTL_PKGS alone.
+VL_PKGS      = $(RTL_DIR)/VX_gpu_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv $(RTL_DIR)/vm/VX_tlb_pkg.sv $(RTL_PKGS) $(RTL_DIR)/VX_trace_pkg.sv
 
 CFLAGS += -DNDEBUG
 CFLAGS += -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN)
@@ -85,7 +88,7 @@ project_1/sources.txt:
 
 lint:
 	$(VERILATOR_PATH)/bin/verilator --lint-only -Wno-fatal -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY \
-	  --top-module $(TOP) $(subst \',',$(CFLAGS)) $(RTL_PKGS) $(SRC_DIR)/$(TOP).v 2>&1 | tee lint.log | grep -E "%(Error|Warning)" | grep -E "vcu118|Error" || true
+	  --top-module $(TOP) $(subst \',',$(CFLAGS)) $(VL_PKGS) $(SRC_DIR)/$(TOP).v 2>&1 | tee lint.log | grep -E "%(Error|Warning)" | grep -E "vcu118|Error" || true
 	@grep -c "%Error" lint.log | xargs -I{} echo "verilator errors: {}"
 
 # Pre-board simulation: Verilator model of Vortex_vcu118 with tb/tb_main.cpp
@@ -100,7 +103,7 @@ tbsim/tb: $(SRC_DIR)/tb/tb_main.cpp $(SRC_DIR)/vx_vcu118_ctrl.sv $(SRC_DIR)/vx_v
 	mkdir -p tbsim/obj
 	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build --exe --cc -Wno-fatal -Wno-lint -Wno-style -Wno-REDEFMACRO \
 	  --x-initial unique --x-assign unique -j $(JOBS) \
-	  --top-module $(TOP) $(subst \',',$(CFLAGS)) $(RTL_PKGS) $(SRC_DIR)/$(TOP).v $(SRC_DIR)/tb/tb_main.cpp \
+	  --top-module $(TOP) $(subst \',',$(CFLAGS)) $(VL_PKGS) $(SRC_DIR)/$(TOP).v $(SRC_DIR)/tb/tb_main.cpp \
 	  -CFLAGS '$(TB_CXXFLAGS)' -MAKEFLAGS OPT_FAST=-O2 --Mdir tbsim/obj -o ../tb > tbsim.log 2>&1 \
 	  || (tail -30 tbsim.log; false)
 
