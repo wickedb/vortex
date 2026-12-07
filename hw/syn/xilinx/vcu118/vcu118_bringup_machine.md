@@ -201,7 +201,7 @@ connected:
 
 ### If it fails
 
-The host script has never run on hardware, so this first session is bring-up.
+The first board session passed (see `board_run.md`). If a new board or setup fails:
 
 | Symptom | Look at |
 |---|---|

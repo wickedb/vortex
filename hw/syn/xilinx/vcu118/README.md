@@ -77,12 +77,13 @@ is no FPU IP in this flow.
 - Lint clean; `hello` and hostless `vecadd` pass in the testbench through
   the bridge (exit 0, no DECERR).
 - Block design validates on `xilinx.com:vcu118:part0:2.3`.
-- `vx_host.tcl` is tested against a mock of the hw_axi commands, for both
-  burst word orders. **It has not run on a board.** The first session must
-  start with `vx_selftest`, which `board-run` calls; it settles the burst
-  order and checks every window.
+- **Runs on the board** (7 Dec 2026, full configuration, Vivado Lab 2024.2):
+  `vecadd` passes with exit code 0. See `board_run.md`. On that board
+  JTAG-to-AXI puts the first burst word rightmost; `vx_selftest`, which
+  `board-run` calls first, detects this, so keep it as the first step.
 - The COE preload of the CODE window is set in the block design but not
-  yet confirmed on hardware. `load` over JTAG is the primary path.
+  confirmed on hardware: the board run reloads the kernel over JTAG
+  (`load`), the primary path.
 - Checker counters (`cnt_denies` and the rest) are unconnected in the
   frozen RTL. Read enforcement outcomes from memory (`expect32`, `dump`),
   or add an ILA on kept nets.
