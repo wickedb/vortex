@@ -298,6 +298,13 @@ proc vx_run_script {path} {
           if {$el > $maxc} { error "vx_host: timeout after $maxc cycles" }
         }
         cout_drain
+        # A JTAG poll takes milliseconds: a short kernel can start and finish
+        # before the first one. start_ack (cleared by start) shows it was
+        # accepted, and RUN_CYCLES is latched in hardware when busy falls.
+        if {!$seen && ([reg_r STATUS] & 3) == 2} {
+          puts "vx_host: run finished before the first busy poll (start_ack seen)"
+          set seen 1
+        }
         if {!$seen} { error "vx_host: busy never rose" }
         puts "vx_host: run done, RUN_CYCLES=[reg_r RUN_CYC] start_ack=[expr {([reg_r STATUS] >> 1) & 1}]"
       }

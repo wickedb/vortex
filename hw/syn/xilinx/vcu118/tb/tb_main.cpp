@@ -386,6 +386,11 @@ int main(int argc, char** argv) {
         if (!seen && tb.cycle - t0 > 100000) break;
       }
       tb.set_drain(0); tb.cout_drain();
+      // Same rule as vx_host.tcl, whose polls can miss a short run entirely.
+      if (!seen && (tb.lite_read(R_STATUS) & 3) == 2) {
+        std::cout << "tb: run finished before the first busy poll (start_ack seen)\n";
+        seen = true;
+      }
       if (!seen) { std::cerr << "tb: busy never rose\n"; return 4; }
       if (tb.cycle - t0 >= maxc) { std::cerr << "tb: timeout after " << maxc << " cycles\n"; return 5; }
       std::cout << "tb: run done, RUN_CYCLES=" << tb.lite_read(R_RUN_CYC)
