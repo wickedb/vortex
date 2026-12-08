@@ -71,7 +71,8 @@ constexpr uint32_t CP_Q_CONTROL         = 0x11C;
 constexpr uint32_t CP_Q_TAIL_LO         = 0x120;
 constexpr uint32_t CP_Q_TAIL_HI         = 0x124;
 constexpr uint32_t CP_Q_SEQNUM          = 0x128;
-constexpr uint32_t CP_Q_ERROR           = 0x12C;  // RO per-queue error word
+constexpr uint32_t CP_Q_ERROR           = 0x12C;  // per-queue error word, RW1C
+constexpr uint32_t CP_Q_ERR_SETUP_REFUSED = 1u << 0;
 constexpr uint32_t CP_Q_LAST_DCR_RSP    = 0x130;
 constexpr uint32_t CP_SATP_LO           = 0x028;  // CP DMA MMU page-table root
 constexpr uint32_t CP_SATP_HI           = 0x02C;
@@ -722,7 +723,17 @@ vx_result_t Device::cp_poll_seqnum_(uint64_t target) {
         // regfile publishes no high half), so the comparison has to be modulo
         // 2^32. Widening the register instead makes every target past 4 G
         // commands permanently unreachable, which presents as a hang.
-        if (int32_t(seqnum32 - uint32_t(target)) >= 0) return VX_SUCCESS;
+        if (int32_t(seqnum32 - uint32_t(target)) >= 0) {
+            // A refused claim holds the queue: the commands behind it retired
+            // unexecuted, so the target being reached says nothing of them.
+            uint32_t qerr = 0;
+            {
+                std::lock_guard<std::mutex> g(cp_mu_);
+                r = p->cp_reg_read(cp_qoff_(CP_Q_ERROR), &qerr);
+            }
+            if (r != VX_SUCCESS) return r;
+            return (qerr & CP_Q_ERR_SETUP_REFUSED) ? VX_ERR_SETUP_REFUSED : VX_SUCCESS;
+        }
 
         const double elapsed = std::chrono::duration<double>(
             std::chrono::steady_clock::now() - t_start).count();
@@ -790,6 +801,11 @@ vx_result_t Device::cp_poll_seqnum_(uint64_t target) {
     #endif
         // No host sleep: each MMIO read already ticks sim cycles.
     }
+}
+
+vx_result_t Device::cp_clear_queue_error() {
+    std::lock_guard<std::mutex> g(cp_mu_);
+    return platform()->cp_reg_write(cp_qoff_(CP_Q_ERROR), CP_Q_ERR_SETUP_REFUSED);
 }
 
 vx_result_t Device::cp_submit_dcr_write(uint32_t addr, uint32_t value) {

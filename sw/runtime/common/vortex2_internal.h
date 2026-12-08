@@ -238,6 +238,8 @@ public:
     static void cp_bind_thread_queue(uint32_t q);
 
     vx_result_t cp_submit_dcr_write(uint32_t addr, uint32_t value);
+    // Acknowledge the calling thread's queue's Q_ERROR (VX_ERR_SETUP_REFUSED).
+    vx_result_t cp_clear_queue_error();
 
     // Post one CMD_LAUNCH to the ring, commit Q_TAIL, and wait for
     // Q_SEQNUM. Synchronous. Followed by an implicit CMD_CACHE_FLUSH so
@@ -704,6 +706,7 @@ public:
 
     vx_result_t flush();
     vx_result_t finish(uint64_t timeout_ns);
+    vx_result_t clear_error();
 
     // ----- Enqueue primitives -----
     vx_result_t enqueue_launch (const vx_launch_info_t* info,

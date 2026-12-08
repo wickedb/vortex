@@ -1276,6 +1276,12 @@ vx_result_t Queue::run_sync(std::function<vx_result_t()> fn) {
     return *res;
 }
 
+vx_result_t Queue::clear_error() {
+    // The failure finish reports is the one being acknowledged.
+    (void)this->finish(VX_TIMEOUT_INFINITE);
+    return this->run_sync([this] { return device_->cp_clear_queue_error(); });
+}
+
 vx_result_t Queue::enqueue_dcr_read(uint32_t addr, uint32_t* host_dst,
                                     uint32_t nw, const vx_event_h* w,
                                     vx_event_h* out) {
@@ -1385,6 +1391,13 @@ extern "C" vx_result_t vx_queue_finish(vx_queue_h q, uint64_t timeout_ns) {
     VX_C_ENTRY_TRY
     if (!q) return VX_ERR_INVALID_HANDLE;
     return to_queue(q)->finish(timeout_ns);
+    VX_C_ENTRY_CATCH
+}
+
+extern "C" vx_result_t vx_queue_clear_error(vx_queue_h q) {
+    VX_C_ENTRY_TRY
+    if (!q) return VX_ERR_INVALID_HANDLE;
+    return to_queue(q)->clear_error();
     VX_C_ENTRY_CATCH
 }
 

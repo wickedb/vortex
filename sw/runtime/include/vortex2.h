@@ -142,7 +142,11 @@ typedef enum {
     VX_ERR_TIMEOUT              = 7,
     VX_ERR_EVENT_FAILED         = 8,
     VX_ERR_NOT_SUPPORTED        = 9,
-    VX_ERR_INTERNAL             = 10
+    VX_ERR_INTERNAL             = 10,
+    // The checker refused one of the queue's claims (a granule someone else
+    // already holds): the queue's commands since then completed unexecuted,
+    // and every command fails so until vx_queue_clear_error.
+    VX_ERR_SETUP_REFUSED        = 11
 } vx_result_t;
 
 const char* vx_result_string(vx_result_t r);
@@ -360,6 +364,10 @@ vx_result_t vx_queue_retain   (vx_queue_h q);
 vx_result_t vx_queue_release  (vx_queue_h q);
 vx_result_t vx_queue_flush    (vx_queue_h q);
 vx_result_t vx_queue_finish   (vx_queue_h q, uint64_t timeout_ns);
+// Acknowledge VX_ERR_SETUP_REFUSED: waits for q's commands, then lets the
+// queue execute again. What the refused claim was to protect is not
+// protected; a caller that continues takes that on.
+vx_result_t vx_queue_clear_error(vx_queue_h q);
 
 // ============================================================================
 // Async enqueue
