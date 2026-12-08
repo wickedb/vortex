@@ -8,9 +8,13 @@ also in `vcu118_bringup_machine.md`.
 
 ## 1. Summary
 
-- **Full − plain: +6,854 LUTs (+6.5%), +5,783 FFs (+4.3%), +412 LUTRAM,
-  +32 RAMB36, +32 RAMB18, 0 DSP** for the Vortex IP (Vortex, its AXI adapter
-  and the harness control block).
+- **Full − plain: +6,677 LUTs (+6.4%), +5,767 FFs (+4.3%), +412 LUTRAM,
+  +32 RAMB36, +32 RAMB18, 0 DSP** for Vortex: `Vortex_axi`, which is
+  Vortex and its AXI adapter, without the board harness. **Enforce − plain:
+  +10,249 LUTs (+9.8%).** The board's Vortex IP also contains the harness
+  control block. Its DCR issuer register exists only with the checker
+  (+176 LUTs), so the IP figures are slightly higher: +6.5% for full and
+  +10.0% for enforce (section 3).
 - **About 30% of the extra LUTs are the checker units themselves**
   (+2,055 LUTs). The rest is spread across the memory hierarchy: the
   labeled L2 (+1,888 LUTs), the memory side below L3 (+1,775 LUTs), and the
@@ -29,7 +33,7 @@ also in `vcu118_bringup_machine.md`.
   is dropped through a 1-bit pipeline register.
 
 Suggested wording: *"On the VCU118, the memory checker with taint and
-per-launch tenants adds 6.5% LUTs and 4.3% flip-flops to Vortex, and 32
+per-launch tenants adds 6.4% LUTs and 4.3% flip-flops to Vortex, and 32
 RAMB36 plus 32 RAMB18 of block RAM for the policy-header stores and the
 line labels in L2 and L3. Enforcement (poisoning denied reads, dropping
 denied writes) adds another 3.2% LUTs, almost all of it in the L2 read
@@ -62,13 +66,32 @@ within 1 LUT, and exactly for FFs, LUTRAM and block RAM.
 
 ## 3. Totals
 
+**Vortex** is `Vortex_axi`: Vortex and its AXI adapter (`VX_mem_to_axi`).
+These are the figures to quote as Vortex.
+
 | | LUTs | LUTRAM | FFs | RAMB36 | RAMB18 | DSP |
 |---|---|---|---|---|---|---|
-| Vortex IP, plain | 104,754 | 13,544 | 135,432 | 824 | 106 | 32 |
-| Vortex IP, full | 111,608 | 13,956 | 141,215 | 856 | 138 | 32 |
-| Vortex IP, enforce | 115,179 | 13,956 | 141,562 | 856 | 138 | 32 |
-| Δ full − plain | +6,854 (+6.5%) | +412 (+3.0%) | +5,783 (+4.3%) | +32 (+3.9%) | +32 (+30%) | 0 |
-| Δ enforce − full | +3,571 (+3.2%) | 0 | +347 (+0.2%) | 0 | 0 | 0 |
+| Vortex, plain | 104,565 | 13,544 | 135,031 | 824 | 106 | 32 |
+| Vortex, full | 111,242 | 13,956 | 140,798 | 856 | 138 | 32 |
+| Vortex, enforce | 114,814 | 13,956 | 141,143 | 856 | 138 | 32 |
+| Δ full − plain | +6,677 (+6.4%) | +412 (+3.0%) | +5,767 (+4.3%) | +32 (+3.9%) | +32 (+30%) | 0 |
+| Δ enforce − plain | +10,249 (+9.8%) | +412 (+3.0%) | +6,112 (+4.5%) | +32 (+3.9%) | +32 (+30%) | 0 |
+| Δ enforce − full | +3,572 (+3.2%) | 0 | +345 (+0.2%) | 0 | 0 | 0 |
+
+The board's **Vortex IP** (`vx_vcu118_core`) adds the harness control block
+(`vx_vcu118_ctrl`): 190 LUTs and 399 FFs in plain, 366 LUTs and 415 FFs
+with the checker. The control block drives a DCR issuer register that
+Vortex uses only when the checker is built in, so in plain that logic is
+optimized away. That +176 LUTs is harness, not Vortex.
+
+| | LUTs | FFs |
+|---|---|---|
+| Vortex IP, plain / full / enforce | 104,754 / 111,608 / 115,179 | 135,432 / 141,215 / 141,562 |
+| Δ full − plain | +6,854 (+6.5%) | +5,783 (+4.3%) |
+| Δ enforce − plain | +10,425 (+10.0%) | +6,130 (+4.5%) |
+
+Section 4 breaks down the Vortex IP delta, with the control block as its
+own row.
 
 The RAMB18 increase is 30% only because the base design uses few RAMB18s.
 Measured as the whole XCVU9P, the checker costs 0.6% of the LUTs and
