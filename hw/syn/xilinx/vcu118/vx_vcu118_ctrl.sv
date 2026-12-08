@@ -40,12 +40,16 @@
 //   0x24 CYCLES_HI   R
 //   0x28 RUN_CYCLES  R   cycles from the last start pulse to busy falling
 //   0x2C DCR_WRITES  R   DCR writes issued since reset (replay sanity check)
+//   0x30 SETUP_SEQ   R   per tenant t, bits [2t+1:2t]: the checker's count of
+//                        t's resolved COMMIT/LEAVE writes (mod 4)
+//   0x34 SETUP_REFUSED R per tenant t, bit t: t's latest one was refused
 // ============================================================================
 
 module vx_vcu118_ctrl #(
     parameter DCR_ADDR_W   = 12,
     parameter DCR_DATA_W   = 32,
-    parameter DCR_ISSUER_W = 3
+    parameter DCR_ISSUER_W = 3,
+    parameter TENANTS      = 8
 ) (
     input  wire                     clk,
     input  wire                     reset,
@@ -78,6 +82,9 @@ module vx_vcu118_ctrl #(
     input  wire                     dcr_rsp_valid,
     input  wire [DCR_DATA_W-1:0]    dcr_rsp_data,
 
+    input  wire [2*TENANTS-1:0]     setup_seq,
+    input  wire [TENANTS-1:0]       setup_refused,
+
     output reg                      start,
     input  wire                     busy,
     input  wire                     start_ack
@@ -87,7 +94,8 @@ module vx_vcu118_ctrl #(
     localparam [7:0] A_ID = 8'h00, A_CTRL = 8'h04, A_STATUS = 8'h08,
                      A_DCR_ADDR = 8'h0C, A_DCR_DATA = 8'h10, A_DCR_ISSUER = 8'h14,
                      A_DCR_CMD = 8'h18, A_DCR_RSP = 8'h1C, A_CYC_LO = 8'h20,
-                     A_CYC_HI = 8'h24, A_RUN_CYC = 8'h28, A_DCR_WRS = 8'h2C;
+                     A_CYC_HI = 8'h24, A_RUN_CYC = 8'h28, A_DCR_WRS = 8'h2C,
+                     A_SETUP_SEQ = 8'h30, A_SETUP_REF = 8'h34;
 
     // ---- write channel: take AW and W independently, then answer B ----
     reg        aw_full, w_full, b_pending;
@@ -233,6 +241,8 @@ module vx_vcu118_ctrl #(
                     A_CYC_HI:     r_data <= cyc_hi_latch;
                     A_RUN_CYC:    r_data <= run_cycles;
                     A_DCR_WRS:    r_data <= dcr_writes;
+                    A_SETUP_SEQ:  r_data <= 32'(setup_seq);
+                    A_SETUP_REF:  r_data <= 32'(setup_refused);
                     default:      r_data <= 32'hDEADBEEF;
                 endcase
             end

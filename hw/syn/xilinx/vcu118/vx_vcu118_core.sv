@@ -98,11 +98,14 @@ module vx_vcu118_core import VX_gpu_pkg::*; #(
     wire                           dcr_rsp_valid;
     wire [VX_DCR_DATA_WIDTH-1:0]   dcr_rsp_data;
     wire                           start, start_ack;
+    wire [2*`VX_CFG_CHECKER_TENANTS-1:0] setup_seq;
+    wire [`VX_CFG_CHECKER_TENANTS-1:0]   setup_refused;
 
     vx_vcu118_ctrl #(
         .DCR_ADDR_W   (VX_DCR_ADDR_WIDTH),
         .DCR_DATA_W   (VX_DCR_DATA_WIDTH),
-        .DCR_ISSUER_W (VX_DCR_ISSUER_WIDTH)
+        .DCR_ISSUER_W (VX_DCR_ISSUER_WIDTH),
+        .TENANTS      (`VX_CFG_CHECKER_TENANTS)
     ) ctrl (
         .clk (clk),
         .reset (reset),
@@ -131,6 +134,8 @@ module vx_vcu118_core import VX_gpu_pkg::*; #(
         .dcr_req_issuer (dcr_req_issuer),
         .dcr_rsp_valid  (dcr_rsp_valid),
         .dcr_rsp_data   (dcr_rsp_data),
+        .setup_seq      (setup_seq),
+        .setup_refused  (setup_refused),
         .start          (start),
         .busy           (busy),
         .start_ack      (start_ack)
@@ -271,6 +276,8 @@ module vx_vcu118_core import VX_gpu_pkg::*; #(
         .dcr_req_issuer (dcr_req_issuer),
         .dcr_rsp_valid  (dcr_rsp_valid),
         .dcr_rsp_data   (dcr_rsp_data),
+        .setup_seq      (setup_seq),
+        .setup_refused  (setup_refused),
         .start          (start),
         .busy           (busy),
         .start_ack      (start_ack)

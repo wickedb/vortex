@@ -62,7 +62,8 @@ static constexpr int BEAT = 64; // 512-bit AXI data
 enum : uint32_t {
   R_ID = 0x00, R_CTRL = 0x04, R_STATUS = 0x08, R_DCR_ADDR = 0x0C, R_DCR_DATA = 0x10,
   R_DCR_ISSUER = 0x14, R_DCR_CMD = 0x18, R_DCR_RSP = 0x1C, R_CYC_LO = 0x20,
-  R_CYC_HI = 0x24, R_RUN_CYC = 0x28, R_DCR_WRS = 0x2C
+  R_CYC_HI = 0x24, R_RUN_CYC = 0x28, R_DCR_WRS = 0x2C, R_SETUP_SEQ = 0x30,
+  R_SETUP_REF = 0x34
 };
 
 // ---------------------------------------------------------------------------
@@ -313,10 +314,16 @@ private:
 //   zero ADDR LEN           clear device memory
 //   w32 ADDR VAL            32-bit device-memory write
 //   coutinit                clear the COUT ring indices (Device::vx_init)
-//   dcrw ADDR VAL [ISSUER]  DCR write through the bridge
+//   dcrw ADDR VAL [ISSUER]  DCR write through the bridge; skipped if ISSUER is held
+//   commit ISSUER [ignore]  the checker's BUF_COMMIT from ISSUER, then wait for
+//                           its outcome (SETUP_SEQ moves). Refused, ISSUER is
+//                           held, as the command processor holds a queue: its
+//                           later dcrw and start are skipped. With `ignore`
+//                           the refusal is only logged.
 //   dcrr ADDR TAG [EXPECT]  DCR read through the bridge
-//   start                   launch pulse
+//   start [TENANT]          launch pulse; skipped if TENANT is held
 //   waitidle [MAXCYC]       poll STATUS.busy until it rises and falls; drain COUT
+//                           (nothing to wait for after a skipped start)
 //   flush NCORES            cache-flush DCR read for cores 0..NCORES-1
 //   expect32 ADDR VAL       32-bit device-memory read, compared
 //   exitcode [EXPECT]       read VX_MEM_IO_EXIT_CODE, compared (default 0)
@@ -341,6 +348,9 @@ int main(int argc, char** argv) {
   if (id != 0x56583138) { std::cerr << "tb: bad ID 0x" << std::hex << id << "\n"; return 3; }
 
   int failures = 0, lineno = 0;
+  uint32_t held = 0;          // tenants whose claim was refused
+  bool skipped_start = false;
+  auto is_held = [&](uint64_t tenant) { return tenant < 32 && ((held >> tenant) & 1); };
   std::string line;
   while (std::getline(in, line)) {
     ++lineno;
@@ -367,7 +377,27 @@ int main(int argc, char** argv) {
     else if (op == "zero") { need(3); std::vector<uint8_t> z(num(t[2]), 0); tb.mem.write(z.data(), num(t[1]), z.size()); }
     else if (op == "w32") { need(3); uint32_t v = num(t[2]); tb.mem.write(&v, num(t[1]), 4); }
     else if (op == "coutinit") { tb.cout_init(); }
-    else if (op == "dcrw") { need(3); tb.dcr_write(num(t[1]), num(t[2]), t.size() > 3 ? num(t[3]) : 0); }
+    else if (op == "dcrw") {
+      need(3);
+      uint64_t iss = t.size() > 3 ? num(t[3]) : 0;
+      if (!is_held(iss)) tb.dcr_write(num(t[1]), num(t[2]), iss);
+    }
+    else if (op == "commit") {
+      need(2);
+      uint32_t iss = num(t[1]);
+      bool ignore = t.size() > 2 && t[2] == "ignore";
+      if (is_held(iss)) continue;
+      uint32_t seq0 = (tb.lite_read(R_SETUP_SEQ) >> (2 * iss)) & 3;
+      tb.dcr_write(VX_DCR_CHECKER_BUF_COMMIT, 1, iss);
+      uint64_t polls = 0;
+      while (((tb.lite_read(R_SETUP_SEQ) >> (2 * iss)) & 3) == seq0) {
+        if (++polls > 1000000) { std::cerr << "tb: commit by tenant " << iss << " never resolved\n"; return 6; }
+      }
+      bool refused = (tb.lite_read(R_SETUP_REF) >> iss) & 1;
+      std::cout << "tb: commit by tenant " << iss << ": " << (refused ? "REFUSED" : "installed")
+                << (refused ? (ignore ? " (ignored)" : ", tenant held") : "") << "\n";
+      if (refused && !ignore) held |= 1u << iss;
+    }
     else if (op == "dcrr") {
       need(3);
       uint32_t v = tb.dcr_read(num(t[1]), num(t[2]));
@@ -375,7 +405,12 @@ int main(int argc, char** argv) {
         std::cout << "tb: FAIL dcrr " << t[1] << " = 0x" << std::hex << v << ", expected " << t[3] << std::dec << "\n"; ++failures;
       }
     }
-    else if (op == "start") { tb.lite_write(R_CTRL, 2); }
+    else if (op == "start") {
+      skipped_start = t.size() > 1 && is_held(num(t[1]));
+      if (skipped_start) std::cout << "tb: start skipped, tenant " << t[1] << " is held\n";
+      else tb.lite_write(R_CTRL, 2);
+    }
+    else if (op == "waitidle" && skipped_start) { }
     else if (op == "waitidle") {
       uint64_t maxc = t.size() > 1 ? num(t[1]) : 50000000ull;
       tb.set_drain(2000);

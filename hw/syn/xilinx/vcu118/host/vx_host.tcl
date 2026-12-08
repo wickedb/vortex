@@ -32,11 +32,13 @@ set ::VX_BURST_MAX 256          ;# 32-bit beats per JTAG-to-AXI transaction
 array set ::R {
   ID 0x00 CTRL 0x04 STATUS 0x08 DCR_ADDR 0x0C DCR_DATA 0x10 DCR_ISSUER 0x14
   DCR_CMD 0x18 DCR_RSP 0x1C CYC_LO 0x20 CYC_HI 0x24 RUN_CYC 0x28 DCR_WRS 0x2C
+  SETUP_SEQ 0x30 SETUP_REF 0x34
 }
 
 # Vortex memory-map constants (build tree VX_types.h; checked by vx_selftest
 # against nothing -- keep in step with the build).
 set ::VX_DCR_BASE_CACHE_FLUSH 0x000
+set ::VX_DCR_CHECKER_BUF_COMMIT 0x305
 set ::VX_MEM_IO_COUT_ADDR     64
 set ::VX_MEM_IO_COUT_SLOTS    64
 set ::VX_MEM_IO_COUT_RING     512
@@ -46,6 +48,8 @@ set ::vx_axi        ""
 set ::vx_lsw_first  1    ;# burst word order; settled by vx_selftest
 set ::vx_txn        0
 set ::vx_failures   0
+set ::vx_held       0    ;# tenants whose claim was refused (op commit)
+set ::vx_skipped    0    ;# the last start was skipped
 
 # ---------------------------------------------------------------------------
 # connection
@@ -278,14 +282,32 @@ proc vx_run_script {path} {
       coutinit { cout_init }
       dcrw     {
         set iss [expr {[llength $t] > 3 ? [lindex $t 3] : 0}]
-        dcr_write [expr {[lindex $t 1]}] [expr {[lindex $t 2]}] $iss
+        if {!(($::vx_held >> $iss) & 1)} { dcr_write [expr {[lindex $t 1]}] [expr {[lindex $t 2]}] $iss }
+      }
+      commit   {
+        set iss [expr {[lindex $t 1]}]
+        set ignore [expr {[llength $t] > 2 && [lindex $t 2] eq "ignore"}]
+        if {($::vx_held >> $iss) & 1} continue
+        set seq0 [expr {([reg_r SETUP_SEQ] >> (2 * $iss)) & 3}]
+        dcr_write $::VX_DCR_CHECKER_BUF_COMMIT 1 $iss
+        set polls 0
+        while {(([reg_r SETUP_SEQ] >> (2 * $iss)) & 3) == $seq0} {
+          if {[incr polls] > 1000} { error "vx_host: commit by tenant $iss never resolved" }
+        }
+        set refused [expr {([reg_r SETUP_REF] >> $iss) & 1}]
+        puts "vx_host: commit by tenant $iss: [expr {$refused ? {REFUSED} : {installed}}][expr {$refused ? ($ignore ? { (ignored)} : {, tenant held}) : {}}]"
+        if {$refused && !$ignore} { set ::vx_held [expr {$::vx_held | (1 << $iss)}] }
       }
       dcrr     {
         set v [dcr_read [expr {[lindex $t 1]}] [expr {[lindex $t 2]}]]
         if {[llength $t] > 3 && $v != [expr {[lindex $t 3]}]} { fail "dcrr [lindex $t 1] = [hex32 $v], expected [lindex $t 3]" }
       }
-      start    { reg_w CTRL 2 }
+      start    {
+        set ::vx_skipped [expr {[llength $t] > 1 && (($::vx_held >> [lindex $t 1]) & 1)}]
+        if {$::vx_skipped} { puts "vx_host: start skipped, tenant [lindex $t 1] is held" } else { reg_w CTRL 2 }
+      }
       waitidle {
+        if {$::vx_skipped} continue
         set maxc [expr {[llength $t] > 1 ? [lindex $t 1] : 50000000}]
         set c0 [cycles]
         set seen 0
