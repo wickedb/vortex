@@ -126,11 +126,7 @@ int main(int argc, char** argv) {
         if (*e) buf_log2 = std::strtoul(e, nullptr, 0);
     }
     const uint64_t granule = 1ull << buf_log2;
-    const char* taint_env = std::getenv("VX_CHECKER_TAINT");
-    const bool taint_on = taint_env && *taint_env && *taint_env != '0';
-
-    std::cout << "confine: n=" << n << " granule=" << granule << "B taint="
-              << (taint_on ? "on" : "off (control)") << std::endl;
+    std::cout << "confine: n=" << n << " granule=" << granule << "B" << std::endl;
 
     vx_device_h dev = nullptr;
     CHECK(vx_device_open(0, &dev));
