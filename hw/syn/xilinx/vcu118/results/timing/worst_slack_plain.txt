@@ -1,0 +1,2 @@
+checker: no cells
+label cells=6 worst_from=8.501 worst_to=5.104
