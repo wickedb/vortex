@@ -382,10 +382,11 @@ testbench (`make tbsim`, `tbsim/tb twotenant.vxh`), on both configurations.
 
 - **`RUN_CYCLES`.** The board reported 1,110 cycles for the tenant 0 launch
   and 35,793 for tenant 1, identical on both bitstreams. The testbench
-  reports 17,464 and 25,424; its memory model has a fixed 8-cycle latency,
-  unlike the board's block RAM and SmartConnect. The difference, in
-  particular the short tenant 0 figure, has not been explained. Do not use
-  these numbers as performance data. The functional verdict comes from
+  reports 17,464 and 25,424. The long launches are the scrubs (explained
+  in section 10's caveats): tenant 1's launch includes the scrub at the
+  tenant change, and in the testbench tenant 0's launch also waits for the
+  reset scrub, which on the board finishes before the first `start`. Do not
+  use these numbers as performance data. The functional verdict comes from
   memory contents and does not depend on them.
 - **Scope.** One claimed buffer in one granule, with R|W for its owner, and
   no expiry. Epoch expiry, execute permission, taint propagation and
@@ -508,10 +509,24 @@ python3 check_confine.py --expect enforce        # plus --no-clean / --trusting;
   per-core mode of `confine` (core 0 = H, core 1 = M) was not run.
 - **`RUN_CYCLES`.** Board: 1,363 (train), 1,306 (early export), 35,883
   (late export, clean boundary), and 1,306 for the late export without one.
-  The testbench gives 17,399, 1,197 and 25,501 (1,197). On both, the launch
-  with a clean boundary is long. The first launch is long only in the
-  testbench, the same pattern as twotenant's tenant 0 launch in section 9.
-  This is still not explained. The verdicts come from memory contents.
+  The testbench gives 17,399, 1,197 and 25,501 (1,197). The long launches
+  are the scrubs:
+  - The clean boundary scrubs the cores before the launch: 25,501 against
+    1,197 without it in the testbench, close to the 25.9K-cycle tenant
+    scrub measured on rtlsim at `eval-v1`.
+  - The host script waits 64 cycles after releasing reset. In the
+    testbench the first launch therefore waits for the reset scrub
+    (18.4K cycles on rtlsim). On the board, JTAG takes milliseconds before
+    the first `start`, so the scrub has finished. With `wait 40000` after
+    the reset release, the testbench's first launch takes 1,249 cycles
+    (same `confine.bin` and `confine.vxh`, by MD5; other launches
+    unchanged).
+  - The board's scrub launches take about 1.4 times as long as the
+    testbench's. The likely cause is the board's block RAM behind the
+    SmartConnect, which is slower than the testbench's fixed 8-cycle
+    memory, on a mostly-write workload. This was not measured.
+
+  The verdicts come from memory contents.
 - **Not tested.** Joint claims refused for carrying a grant, epoch expiry
   and revocation, and a denied fetch. The checker counters are still
   unconnected.
