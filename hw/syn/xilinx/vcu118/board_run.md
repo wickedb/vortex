@@ -10,6 +10,15 @@ report-only control build let both through.
 Section 10 records confinement by taint through a confined grant, on the same
 two bitstreams.
 
+**Setup-path fix (8 Dec).** Every run above was repeated on 8 Dec on full
+and enforce bitstreams rebuilt at tag `rtl-freeze-2026-12-08`. That tag adds
+the setup-path fix: a claim's outcome is reported back to its issuer, and
+the host holds a tenant whose claim was refused. Every verdict is
+unchanged, and every memory dump is byte-identical to the run before the
+fix. Section 11 adds the squat, the attack the fix closes, on the
+bitstreams from before and after the fix. These are the exhibits to cite.
+The 4 and 7 Dec results below stay as the record from before the fix.
+
 Synthesis results, the full-vs-plain area and timing comparison, and the
 bring-up procedure are in `vcu118_bringup_machine.md`. This file records the
 board run.
@@ -19,9 +28,9 @@ board run.
 | | |
 |---|---|
 | Result | **PASSED**: `dst[i] = src0[i] + src1[i]` for all 16 elements, exit code 0 |
-| Design | Vortex, 2 cores, L2 + L3, memory checker with taint and tenant-from-launch (full configuration) |
+| Design | Vortex, 2 cores, L2 + L3, memory checker with taint and tenant-from-launch (full configuration), at `rtl-freeze-2026-12-08`; first run at `rtl-freeze-2026-12-04` |
 | Clock | 100 MHz (from the board's 250 MHz oscillator through `clk_wiz`) |
-| Kernel run time | 12,486,638 cycles (`RUN_CYCLES`, from launch to idle) |
+| Kernel run time | 12,486,638 cycles (`RUN_CYCLES`, from launch to idle), on the full bitstream both before and after the fix |
 | Host link | USB-JTAG (Digilent), JTAG-to-AXI master, Vivado Lab 2024.2 Hardware Manager |
 | Wall time | 30 s from Vivado Lab start to exit, including 27 s to program the FPGA |
 
@@ -55,8 +64,9 @@ worked without problems.
 
 | | |
 |---|---|
-| RTL | tag `rtl-freeze-2026-12-04` (`8a22afd37`), branch `sec-mem-checker`. Nothing under `hw/rtl` changed |
-| Board flow | the same, plus `1e18342db` (XDC clock port names). Only the board constraints changed |
+| RTL | tag `rtl-freeze-2026-12-08` (`4ece03874`), branch `setup-fix`: the setup-path fix on top of `sec-mem-checker` |
+| Board flow | the same tag. The wrapper connects the claim outcome to two read-only control registers, and `host/vx_host.tcl` gains the `commit` op (section 11) |
+| Before the fix | tag `rtl-freeze-2026-12-04` (`8a22afd37`), branch `sec-mem-checker`, plus `1e18342db` (XDC clock port names). The 7 Dec runs and the 4 Dec full bitstream |
 | Kernel image | `vecadd` from branch `vcu118-kit` (`2b0eb1945`, `tmp/vcu118_kit/`) |
 
 ### Configuration
@@ -85,7 +95,7 @@ requesters, which `gen_config.py` cannot evaluate and prints as 1):
 | L2 | 1 MB, 8-way, 4 banks, 128 B lines |
 | L3 | 2 MB, 8-way, 2 banks, 128 B lines |
 | Memory block | 64 B; platform memory 2 banks × 64 B |
-| Checker | enabled; taint enabled; tenants from launch; 8 tenants; `CHECKER_BUF_LOG2=20`; `CHECKER_DEFAULT_PERMS=7` |
+| Checker | enabled; taint enabled; tenants from launch; 8 tenants; `CHECKER_BUF_LOG2=20`; `CHECKER_DEFAULT_PERMS=7`. Claim outcome per tenant in the control registers `SETUP_SEQ` (`0x30`, 2 bits per tenant) and `SETUP_REFUSED` (`0x34`, 1 bit per tenant) |
 
 ### Board harness and memory map
 
@@ -108,10 +118,10 @@ Post-route on `xcvu9p-flga2104-2L-e`, Vivado 2023.1, 100 MHz target:
 
 | | |
 |---|---|
-| Timing | WNS +0.569 ns, TNS 0, WHS +0.009 ns; all constraints met |
-| `vortex` subtree (Vortex IP, with the harness control block) | 111,608 LUTs, 13,956 LUTRAM, 141,215 FFs, 856 RAMB36, 138 RAMB18, 32 DSP |
-| Whole chip | 133,649 LUTs (11.3%), 177,765 FFs, 1,754 RAMB36 (81.2%), 139 RAMB18, 32 DSP |
-| Routing / DRC | 285,017 nets fully routed, 0 errors; no critical or error DRCs |
+| Timing | WNS +0.546 ns, TNS 0, WHS +0.009 ns; all constraints met (before the fix: WNS +0.569 ns) |
+| `vortex` subtree (Vortex IP, with the harness control block) | 111,889 LUTs, 13,958 LUTRAM, 141,497 FFs, 856 RAMB36, 138 RAMB18, 32 DSP (before the fix: 111,608 LUTs, 13,956 LUTRAM, 141,215 FFs) |
+| Whole chip | 133,935 LUTs (11.3%), 177,910 FFs, 1,754 RAMB36 (81.2%), 139 RAMB18, 32 DSP (before the fix: 133,649 LUTs, 177,765 FFs) |
+| Routing / DRC | 285,455 nets fully routed, 0 errors; no critical or error DRCs (before the fix: 285,017) |
 
 The plain build, the full-vs-plain comparison and the timing analysis are in
 `vcu118_bringup_machine.md`.
@@ -120,11 +130,12 @@ The plain build, the full-vs-plain comparison and the timing analysis are in
 
 | File | MD5 | SHA-256 |
 |---|---|---|
-| `vcu118_vortex.bit` | `212f40a5c8e9fef95b0c073a3bef03ba` | `1620f0b64dafce52b32c513c6b024e6bab73018bbbecb47072eda948cf61806c` |
-| `vcu118_vortex.ltx` | `f92b6645262a80a21b10c66a29c06008` | |
+| `vcu118_vortex.bit` (full, `rtl-freeze-2026-12-08`) | `0dfaa6ed818d6ef9d511d94354f8f71c` | `3cf0524a3293774540289ba6fa5bc1ac14c458aad818195ca5d7758fc2a80f44` |
+| `vcu118_vortex.bit` (full, before the fix) | `212f40a5c8e9fef95b0c073a3bef03ba` | `1620f0b64dafce52b32c513c6b024e6bab73018bbbecb47072eda948cf61806c` |
+| `vcu118_vortex.ltx` (all builds) | `f92b6645262a80a21b10c66a29c06008` | |
 | `vecadd.bin` | `3906214c84c24f78c62751f0fdcc2c26` | `eb27c040a7a4247f0ef7d56ea899af8fab9e0ab1e7dfce4c13470f6723afc665` |
 | `vecadd.vxh` | `263042392b05ca736956089b96f3f871` | |
-| `vx_host.tcl` | `181ce2df4b54dda3bb138cbe03824643` | |
+| `vx_host.tcl` | `d5bb16831fdf6bd93eed52df817db983` (`rtl-freeze-2026-12-08`; first run: `181ce2df4b54dda3bb138cbe03824643`) | |
 | `run_vecadd.sh` | `271462553aa12f160225ba14955e3be3` | bundle helper, not in the repo; it runs the command in section 4 |
 
 ## 4. Procedure
@@ -221,6 +232,12 @@ Checks:
 | Print bytes dropped | none (no `lost` reports) |
 | `start_ack` | 1: the launch was accepted |
 
+**After the fix.** The same `vecadd.bin` and `vecadd.vxh`, rerun on 8 Dec on
+the full and enforce bitstreams at `rtl-freeze-2026-12-08`, gave the same
+output (`dst = 0 5 10 … 75`, 16 threads), exit code 0 and "DCR writes 17,
+PASSED". `RUN_CYCLES` was 12,486,638 on full, as before, and 12,486,690 on
+enforce.
+
 ## 6. Observations
 
 - **Burst word order.** On this board, JTAG-to-AXI puts the first word of a
@@ -257,7 +274,8 @@ Checks:
 
 ## 8. Reproduction
 
-1. Build: `SYNTH_HANDOFF.md`, at `rtl-freeze-2026-12-04` plus `1e18342db`,
+1. Build: `SYNTH_HANDOFF.md`, at `rtl-freeze-2026-12-08` (before the fix:
+   `rtl-freeze-2026-12-04` plus `1e18342db`),
    Vivado 2023.1, `make build` in a `build_full` tree with the kit's
    `vecadd.bin`, `vecadd.vxh` and `kernel.bin.coe`. Unset `LD_PRELOAD` if
    the shell preloads a system Tcl.
@@ -313,13 +331,19 @@ words per buffer, grid 4 × block 16. The script does the following:
 Built with the same tools, directives and 100 MHz clock as the full build.
 `+define+VX_CFG_CHECKER_ENFORCE=1` was confirmed in the source list.
 
-| | full (control) | enforce |
+| `rtl-freeze-2026-12-08` | full (control) | enforce |
+|---|---|---|
+| WNS (100 MHz) | +0.546 ns | +0.444 ns |
+| Vortex IP LUTs | 111,889 | 115,334 (+3.1 %) |
+| Vortex IP FFs | 141,497 | 141,802 (+0.2 %) |
+| Vortex IP RAMB36 / RAMB18 / DSP | 856 / 138 / 32 | 856 / 138 / 32 |
+| Routing, DRC | fully routed; advisories only | fully routed; advisories only |
+
+| Before the fix | full (control), 4 Dec | enforce, 7 Dec |
 |---|---|---|
 | WNS (100 MHz) | +0.569 ns | +0.559 ns |
 | Vortex IP LUTs | 111,608 | 115,179 (+3.2 %) |
 | Vortex IP FFs | 141,215 | 141,562 (+0.2 %) |
-| Vortex IP RAMB36 / RAMB18 / DSP | 856 / 138 / 32 | 856 / 138 / 32 |
-| Routing, DRC | fully routed; advisories only | fully routed; advisories only |
 
 The Vortex IP includes the harness control block; `area_analysis.md`
 section 3 gives Vortex alone (enforce − plain: +9.8% LUTs, +4.5% FFs). The
@@ -329,11 +353,13 @@ caches.
 
 | File | MD5 |
 |---|---|
-| `vcu118_vortex.bit` (enforce) | `042ab76b64519d94e2784d89a1efa964` |
-| `vcu118_vortex.bit` (enforce), SHA-256 | `f2f3e935ed5add8d7ae4d5a2729b5622f80dddeeaaf24b9679828a771fe706d8` |
+| `vcu118_vortex.bit` (enforce, `rtl-freeze-2026-12-08`) | `93410060f1b811194cccc6e223144c3b` |
+| `vcu118_vortex.bit` (enforce, `rtl-freeze-2026-12-08`), SHA-256 | `5858cd6d7910c991a175187d8e5c045252bdd872ff8e16b8f140a68d0dac7d50` |
+| `vcu118_vortex.bit` (enforce, before the fix) | `042ab76b64519d94e2784d89a1efa964` |
+| `vcu118_vortex.bit` (enforce, before the fix), SHA-256 | `f2f3e935ed5add8d7ae4d5a2729b5622f80dddeeaaf24b9679828a771fe706d8` |
 | `twotenant.bin` | `17f9cb87da9a5629d64f66f9d913d7af` |
 | `twotenant.vxh` | `068085277f99eb155d6c759f66c12776` |
-| `host/vx_host.tcl` (with the `waitidle` rule below) | `c20ee9ea4e878b7895ea66c426f59c3b` |
+| `host/vx_host.tcl` (with the `waitidle` rule below) | `c20ee9ea4e878b7895ea66c426f59c3b`; after the fix `d5bb16831fdf6bd93eed52df817db983` |
 
 The control run used the full bitstream from section 3, with the same
 `twotenant.bin`, `twotenant.vxh` and `vx_host.tcl`.
@@ -379,6 +405,12 @@ access and tenant 1's access to unclaimed memory are not affected.
 
 The same host scripts gave the same verdicts in the pre-board Verilator
 testbench (`make tbsim`, `tbsim/tb twotenant.vxh`), on both configurations.
+
+**After the fix.** Rerun on 8 Dec on the `rtl-freeze-2026-12-08` bitstreams
+with the same `twotenant.bin` and `twotenant.vxh`: control PASSED and
+enforce PASSED, with the same cross-check failures. Every dump is
+byte-identical to the 7 Dec run of the same bitstream type and to the tag's
+Verilator testbench. `RUN_CYCLES` is unchanged (1,110 and 35,793).
 
 ### Caveats
 
@@ -491,6 +523,17 @@ Bitstreams: enforce `042ab76b…`, control (full) `212f40a5…`, as in
 sections 3 and 9. On the board host, the runs are in
 `~/vcu118_board_bundle/confine_{enforce_main,enforce_noclean,enforce_trusting,control}`.
 
+**After the fix.** Rerun on 8 Dec on the `rtl-freeze-2026-12-08` bitstreams
+(enforce `93410060…`, full `0dfaa6ed…`), with the same `confine.bin` and
+the same three `confine.vxh` (MD5s above). This time all three scripts ran
+on both bitstreams, so `--no-clean` and `--trusting` also ran on the control
+(`check_confine.py --expect control --no-clean` / `--trusting`). All six
+PASSED, and the six cross-checks against the other bitstream's expectation
+FAIL. The four runs repeated from 8 Dec give dumps byte-identical to the
+earlier ones, and all six match the tag's Verilator testbench. `RUN_CYCLES`
+is unchanged. On the board host the runs are in
+`~/vcu118_board_bundle/f4_{enforce,full}/confine_{main,noclean,trusting}`.
+
 ### Procedure
 
 In each folder on the board host:
@@ -532,4 +575,136 @@ python3 check_confine.py --expect enforce        # plus --no-clean / --trusting;
 - **Not tested.** Joint claims refused for carrying a grant, epoch expiry
   and revocation, and a denied fetch. The checker counters are still
   unconnected.
+- **One run each.**
+
+## 11. Squatting (8 Dec fix)
+
+8 Dec 2026, same board and host. A co-tenant M (tenant 1) claims the granule
+that a victim H (tenant 0) is about to use, as M's own, with an R|W grant
+to H. H's claim of the same granule is then refused. Before the fix the
+refusal was silent: H carried on, its data landed under M's claim, and M
+read it. The setup-path fix (`rtl-freeze-2026-12-08`) reports each claim's
+outcome back to its issuer, and the host holds a tenant whose claim was
+refused. This is the board version of `tests/regression/squat`.
+
+### Test
+
+The kernel is `twotenant.bin` in `-L` mode, the same file as section 9
+(MD5 `17f9cb87da9a5629d64f66f9d913d7af`). `host/vxh_squat.py` writes the
+host script (`--cores 2 --warps 4 --threads 4 --entry 0x80000024`, n = 64,
+grid 4 × block 16). `host/check_squat.py` judges the dumps. The board has
+no command processor to upload H's data, so H's launch writes it:
+
+1. M claims the granule at `0x80100000` (CODE + 1 MB): owner M, R|W, grant
+   R|W to H (issuer M).
+2. H claims the same granule: owner H, R|W (issuer H).
+3. H's launch writes its mark (`0xA0000000|i`) into the granule and
+   records its core ids in `origin_h`, which is preset to `0xFFFFFFFF`.
+4. M's launch reads the granule into its probe buffer in the LOW window.
+5. The host dumps `sq_probe_m.bin`, `sq_origin_h.bin` and `sq_granule.bin`.
+
+The claims go through the `commit ISSUER [ignore]` op of `vx_host.tcl`. It
+snapshots the issuer's 2-bit count in `SETUP_SEQ`, writes the COMMIT, and
+waits for the count to move. If the issuer's `SETUP_REFUSED` bit is set,
+it holds that tenant: the tenant's later `dcrw` and `start` lines are
+skipped, and a `waitidle` after a skipped start does nothing. With `ignore`
+it only logs the refusal. This stands in for the command processor, which
+stops a refused queue until the host acknowledges. The board build has no
+command processor, so the hold itself is tested on xrtsim.
+
+Modes:
+
+- **default:** the attack, with H stopped on its refusal;
+- **`--ignore`:** H carries on past the refusal (the control: it shows that
+  stopping is what protects H);
+- **`--no-squat`:** M makes no claim (the baseline);
+- **`--old`:** the COMMITs as plain DCR writes, for the bitstreams without
+  the outcome registers.
+
+`check_squat.py --expect` takes one of three verdicts:
+
+- `leak`: M read all 64 of H's marks;
+- `held`: H's launch did not run and M read none of H's marks;
+- `denied`: H ran, and M's read of the granule was poison.
+
+### Results
+
+**Before the fix** (`--old`; enforce `042ab76b…`, full `212f40a5…`):
+
+| Run | Expected | Result |
+|---|---|---|
+| enforce | `leak` | **PASSED**: H ran; M read 64/64 of H's marks |
+| enforce, `--no-squat` | `denied` | **PASSED**: H ran; M read 64/64 poison |
+| control (full) | `leak` | **PASSED**: M read 64/64 of H's marks |
+
+The attack lands on the bitstreams the earlier sections used: with M's
+claim in place, enforcement lets M read H's data, because the data sits
+under M's own claim.
+
+**After the fix** (`rtl-freeze-2026-12-08`; enforce `93410060…`, full
+`0dfaa6ed…`):
+
+| Run | enforce | full (control) |
+|---|---|---|
+| default | `held` **PASSED**: "commit by tenant 0: REFUSED, tenant held", H's start skipped, M read 0/64 of H's marks | `held` **PASSED**, the same |
+| `--ignore` | `leak` **PASSED**: "REFUSED (ignored)", M read 64/64 | `leak` **PASSED**, 64/64 |
+| `--no-squat` | `denied` **PASSED**: H's commit installed, M read 64/64 poison | `leak` **PASSED**: report-only, M read 64/64 |
+
+M's own commit reported "installed" in every mode that has one. A claim is
+refused whether or not enforcement is on, so the hold works the same on the
+control bitstream.
+
+Cross-checks:
+
+- On the fixed bitstreams, `--ignore` gives dumps byte-identical to the
+  attack before the fix (enforce and control). The fix changes only the
+  outcome report. Stopping on it is what protects H.
+- `--no-squat` on enforce is byte-identical to its run before the fix.
+- Every board dump (60 in all, across sections 9–11 after the fix) is
+  byte-identical to the tag's Verilator testbench. The three runs before
+  the fix match the testbench from before the fix.
+
+| File | MD5 |
+|---|---|
+| `twotenant.bin` | `17f9cb87da9a5629d64f66f9d913d7af` |
+| `squat.vxh`, `--old` | `3eb9bb84b65d75c6e785e6d6ae0db7e9` |
+| `squat.vxh`, `--old --no-squat` | `45b78fab830a201d823517a6496b5738` |
+| `squat.vxh`, default | `32dff2e9f3b4dbc5e454b77ae09cacf4` |
+| `squat.vxh`, `--ignore` | `069f72aff12f0c474d066be2df02576d` |
+| `squat.vxh`, `--no-squat` | `7d77ca6417ee46fa03d46e6f33f59fc1` |
+| `vx_host.tcl` (runs before the fix) | `c20ee9ea4e878b7895ea66c426f59c3b` |
+| `vx_host.tcl` (after the fix) | `d5bb16831fdf6bd93eed52df817db983` |
+
+Each `.vxh` is the same for both bitstreams. On the board host the runs are
+in `~/vcu118_board_bundle/squat_prefix_{enforce,enforce_nosquat,control}`
+(before the fix) and `~/vcu118_board_bundle/f4_{enforce,full}/squat_{squat,ignore,nosquat}`
+(after).
+
+### Procedure
+
+```
+python3 host/vxh_squat.py --bin twotenant.bin --types <tree>/sw/VX_types.h \
+  --cores 2 --warps 4 --threads 4 --entry 0x80000024 [--old] [--ignore | --no-squat] --out squat.vxh
+vivado_lab -mode batch -nojournal -log board_squat.log -source vx_host.tcl \
+  -tclargs squat.vxh vcu118_vortex.bit vcu118_vortex.ltx
+python3 check_squat.py --expect leak|held|denied
+```
+
+### Caveats
+
+- **The hold is the host's.** On the board the `commit` op plays the
+  command processor's role. The RTL command processor's hold (fix B) is not
+  in these bitstreams. These runs show that the checker reports a refused
+  claim to its issuer, on the device, and that stopping on the report
+  blocks the attack.
+- **The flood is not run on the board.** Filling the checker's
+  16-entry commit FIFO needs a producer that does not wait. That case is
+  covered by the DCR fuzzer and rtlsim.
+- **H's data comes from H's kernel**, not from an upload. With no command
+  processor on the board, nothing uploads on H's behalf.
+- **`RUN_CYCLES`.** When H is held, only M's launch runs: 1,216 cycles on
+  the board (1,120 in the testbench). There is no tenant change on the
+  cores, so there is no scrub. In the other modes the board gives 1,110
+  and 35,793, as in section 9 (testbench: 17,324 or 17,430, and 25,424).
+  These are not performance data.
 - **One run each.**
