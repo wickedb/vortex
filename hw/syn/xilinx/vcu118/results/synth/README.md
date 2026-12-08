@@ -12,6 +12,7 @@ plus `-DSYNTHESIS -DVIVADO -DVX_CFG_EXT_F_DISABLE`, which the flow always adds.
 | `plain` | none | 4 Dec 2026 |
 | `full` | `CHECKER_ENABLE CHECKER_TAINT_ENABLE CHECKER_TENANT_FROM_LAUNCH` | 4 Dec 2026 |
 | `enforce` | full + `CHECKER_ENFORCE=1` | 7 Dec 2026 |
+| `notaint` | `CHECKER_ENABLE CHECKER_TENANT_FROM_LAUNCH CHECKER_ENFORCE=1`: enforce without `CHECKER_TAINT_ENABLE` | 8 Dec 2026 |
 
 Per build:
 
@@ -38,7 +39,14 @@ checkpoints are over 100 MB each). They are on the licensed machine, in
 | `plain` | `4a0537863554e1c88c54d94310384b83` | `32451e44f70ba5d3f72c3be8cb1f56d032e678a5f43545030bd8d0348eed58fa` | `eb44dfe2c8a2a651819523d97f70e20c254a542aa91a8cab470b9392d74c021b` (171,900,594) |
 | `full` | `212f40a5c8e9fef95b0c073a3bef03ba` | `1620f0b64dafce52b32c513c6b024e6bab73018bbbecb47072eda948cf61806c` | `6e60bbe158e4ce650a622eea0ae624c62514f9abc4aabaa8c9a11c84ca7a3850` (181,023,018) |
 | `enforce` | `042ab76b64519d94e2784d89a1efa964` | `f2f3e935ed5add8d7ae4d5a2729b5622f80dddeeaaf24b9679828a771fe706d8` | `c0cc4ca2b7b8ecf3ff75db79a73c81ba51da7597c6f17af28690c94f2a2cd3b8` (181,687,894) |
+| `notaint` | `eec4c463a7af1aa38767917d7641f123` | `63266ae2e4f9af0d86e92972f3907a06857ef419bbe34e1a44d61557f91a665a` | `ed11cd54937a0695147aeeb2fa3058c6296357bbe554b3c4893c0d24f5a250c5` (181,035,841) |
 
-All three builds share the same `vcu118_vortex.ltx`, MD5
+All four builds share the same `vcu118_vortex.ltx`, MD5
 `f92b6645262a80a21b10c66a29c06008`. The `full` and `enforce` bitstreams
 are the ones in `board_run.md`.
+
+The `notaint` build exists only to measure taint's area (enforce −
+notaint, `area_analysis.md`). It was implemented, not run on the board.
+It used the same kernel image as `enforce`. It meets timing at 100 MHz:
+WNS +0.479 ns, WHS +0.010 ns, fully routed, and the same 31 DRC
+violations as the other builds.
