@@ -8,93 +8,100 @@ file records the results, what was different from the handoff, and how to get
 
 | | |
 |---|---|
-| Revision | `rtl-freeze-2026-12-04` plus the XDC fix `1e18342db` (below). The build tree also held the kernel kit (`tmp/vcu118_kit/`, branch `vcu118-kit`, `2b0eb1945`), which adds only those files |
-| Tool | **Vivado 2023.1** (not 2019.2: the licensed machine has no 2019.2, and its 2020.2 has no xcvu9p device). Same version and settings for both builds |
+| Revision | `rtl-freeze-2026-12-08`, the setup-path fix (branch `setup-fix`; the build commits `ee7f23ad8` and `2458ff627` differ from the tag only in documentation). Earlier: `rtl-freeze-2026-12-04` plus the XDC fix `1e18342db` (below) |
+| Builds | plain, full, enforce, and enforcent (enforce without taint, for area only). The board uses full and enforce |
+| Tool | **Vivado 2023.1** (not 2019.2: the licensed machine has no 2019.2, and its 2020.2 has no xcvu9p device). Same version and settings for every build |
 | Part / board | `xcvu9p-flga2104-2L-e`, board files `xilinx.com:vcu118:part0:2.3` |
 | Clock | 100 MHz (`CLK_FREQ_MHZ` default), `OPT_LEVEL=3`, `MAX_JOBS=4` |
-| Kernel image | `vecadd` from the `vcu118-kit` branch (`tmp/vcu118_kit/`), preloaded into the CODE block RAM in both builds |
-| Run time | about 1h40m per build, run one after the other |
+| Kernel image | `vecadd` from the `vcu118-kit` branch, preloaded into the CODE block RAM in every build |
+| Run time | about 1h20m to 1h40m per build, two at a time |
 
 ## 2. Results
 
-| | full | plain |
-|---|---|---|
-| WNS / TNS / WHS | +0.569 / 0 / +0.009 ns | +0.656 / 0 / +0.009 ns |
-| Fmax ≈ 1000/(10−WNS) | 106.0 MHz | 107.0 MHz |
-| Routing | 285,017 nets, 0 errors | 269,524 nets, 0 errors |
-| DRC | 0 critical or error | 0 critical or error |
+| | full | enforce | plain |
+|---|---|---|---|
+| WNS / TNS / WHS | +0.546 / 0 / +0.009 ns | +0.444 / 0 / +0.009 ns | +0.629 / 0 / +0.009 ns |
+| Fmax ≈ 1000/(10−WNS) | 105.8 MHz | 104.6 MHz | 106.7 MHz |
+| Routing | 285,455 nets, 0 errors | 286,105 nets, 0 errors | 269,837 nets, 0 errors |
+| DRC | 0 critical or error | 0 critical or error | 0 critical or error |
+
+The enforcent build: WNS +0.605 ns, 284,530 nets, 0 errors. Before the fix:
+full +0.569, enforce +0.559, plain +0.656 ns.
 
 `vortex` subtree, post-route. This is the board's Vortex IP: Vortex, its AXI
 adapter and the harness control block. For Vortex alone, without the
-control block, use `area_analysis.md` section 3 (+6.4% LUTs for full).
+control block, use `area_analysis.md` section 3 (+6.5% LUTs for full).
 
 | | LUTs | LUTRAM | FFs | RAMB36 | RAMB18 | DSP |
 |---|---|---|---|---|---|---|
-| plain | 104,754 | 13,544 | 135,432 | 824 | 106 | 32 |
-| full | 111,608 | 13,956 | 141,215 | 856 | 138 | 32 |
-| Δ full − plain | +6,854 (+6.5%) | +412 (+3.0%) | +5,783 (+4.3%) | +32 (+3.9%) | +32 (+30%) | 0 |
+| plain | 104,897 | 13,544 | 135,440 | 824 | 106 | 32 |
+| full | 111,889 | 13,958 | 141,497 | 856 | 138 | 32 |
+| Δ full − plain | +6,992 (+6.7%) | +414 (+3.1%) | +6,057 (+4.5%) | +32 (+3.9%) | +32 (+30%) | 0 |
+| before the fix: Δ full − plain | +6,854 (+6.5%) | +412 (+3.0%) | +5,783 (+4.3%) | +32 | +32 | 0 |
 
-Whole chip: full 133,649 LUTs and 1,754 RAMB36 (81%); plain 126,785 LUTs and
+Whole chip: full 133,935 LUTs and 1,754 RAMB36 (81%); plain 126,938 LUTs and
 1,722 RAMB36. Most of the whole-chip block RAM is the board's memory windows.
-SmartConnect differs by 8 LUTs between the builds, so the harness is the same.
-The split per component (L2, L3, sockets, checkers) is in `area_analysis.md`.
+The split per component (L2, L3, sockets, checkers), enforce and the fix's
+own cost are in `area_analysis.md`.
 
-Reports, per tree, in `build_{full,plain}/hw/syn/xilinx/vcu118/` on the
-licensed machine: `utilization_synth.rpt`, `utilization_impl.rpt`,
-`timing.rpt`, `route.rpt`, `drc.rpt`. The board bitstream is the full build's
-`vcu118_vortex.bit` + `vcu118_vortex.ltx`.
+Reports, per tree, in `build_{plain,full,enforce,enforcent}_f4/hw/syn/xilinx/vcu118/`
+of the `setup-fix` worktree on the licensed machine, and checked in on
+branch `vcu118-kit` under `results/synth/<build>_f4/`:
+`utilization_synth.rpt`, `utilization_impl.rpt`, `timing.rpt`,
+`route.rpt`, `drc.rpt`, `build.out`. The board bitstreams are the full and
+enforce builds' `vcu118_vortex.bit` + `vcu118_vortex.ltx` (MD5 in
+`board_run.md`).
 
 ### Timing: full vs plain
 
-**The whole-design critical path is in the board harness in both builds.** A
-`code_ctrl` address register drives the address pins of the 2 MB CODE block
-RAM, with 0 logic levels and about 99% wire delay:
+**The whole-design critical path is in the board harness in every build.**
+A `code_ctrl` address register drives the address pins of the 2 MB CODE
+block RAM, with 0 logic levels and about 99% wire delay:
 
 | | worst path | data delay (wire) | WNS |
 |---|---|---|---|
-| full | `code_ctrl …bram_addr_int_reg[6]_replica_1` → `code_mem ramloop[384]` ADDR | 9.28 ns (9.20) | +0.569 |
-| plain | `code_ctrl …bram_addr_int_reg[9]` → `code_mem ramloop[280]` ADDR | 9.14 ns (9.05) | +0.656 |
+| full | `code_ctrl …bram_addr_int_reg[8]` → `code_mem ramloop[178]` ADDR | 8.75 ns (8.68) | +0.546 |
+| enforce | `code_ctrl …bram_addr_int_reg[7]` → `code_mem ramloop[209]` ADDR | 9.27 ns (9.19) | +0.444 |
+| plain | `code_ctrl …bram_addr_int_reg[9]_replica` → `code_mem ramloop[432]` ADDR | 8.69 ns (8.61) | +0.629 |
 
-The harness RTL is the same in both builds, so the 106 vs 107 MHz difference
-is placement on that path. These runs were constrained at 100 MHz, and Vivado
-does not improve a path once it meets that target, so slack beyond it is not a
-measure of Fmax.
+The harness RTL is the same in every build, so the 104.6–106.7 MHz spread
+is placement on that path. These runs were constrained at 100 MHz, and
+Vivado does not improve a path once it meets that target, so slack beyond
+it is not a measure of Fmax.
 
 **Inside Vortex**, from the 1,000 worst paths that start and end in `vortex`:
 
-| | worst slack | ≈ Fmax | paths through checker/taint logic |
-|---|---|---|---|
-| full | +0.736 ns | 107.9 MHz | 0 of 1000 |
-| plain | +1.845 ns | 122.6 MHz | 0 of 1000 |
+| | worst slack | ≈ Fmax | paths through checker/taint logic | worst slack into/out of the checker |
+|---|---|---|---|---|
+| full | +1.594 ns | 119.0 MHz | 63 of 1000 | +2.323 ns |
+| enforce | +0.838 ns | 109.1 MHz | 0 of 1000 | +3.113 ns |
+| plain | +2.091 ns | 126.4 MHz | 0 of 1000 | — |
 
 "Through checker/taint logic" means a cell or net on the path whose name
 matches the checker and taint signals: taint, tenant, chk, checker, scrub,
-epoch, sec_.
+epoch, label, poison, sec_. The 63 in full are the checker's existing
+stall while a claim is pending (pending FIFO → check stage), with +2.32 to
++2.55 ns; they fall among the 1,000 only because the full build's Vortex
+paths have more slack than before. The registers the fix adds have at
+least +2.89 ns.
 
-The full build's worst Vortex path also exists in the plain design. It runs
-from the L3 memory-response crossbar
-(`…mem_rsp_xbar/…out_buf/g_eb2.stream_buffer/g_buffer.valid_in_r_reg`) to the
-L3 bank's fill buffer (`g_banks[0].bank/fbuf_data_r`):
-
-| same path | driver location | fanout | slack |
-|---|---|---|---|
-| full | SLICE_X118Y343, about 100 rows from its loads | 564 | +0.736 (1 LUT, 8.73 ns wire) |
-| plain | SLICE_X56Y440, next to its loads | 531 | +5.927 |
-
-The logic depth is the same; only the driver's placement differs. The checker
-may have contributed to that placement: the full build has +16 L3 block RAMs
-(530 → 546), +33 loads on this net, and taint logic in the cache banks, LSU,
-fetch and KMU. One run per configuration can't separate that from placement
-noise.
+Enforce's worst Vortex path is a stream buffer in the L3 bypass
+(`core_bus_nc_switch` response arbiter, `valid_in_r` → `data_out_r`), 1 LUT
+level and 98% wire: the same kind of high-fanout path that was the full
+build's worst before the fix (+0.736 ns, the L3 memory-response crossbar).
+It contains no checker logic, and which build gets the outlier changed
+with the rebuild, so it is placement, not the checker.
 
 **What the data supports:** the checker adds no logic to any timing-critical
-path. In both builds the overall critical path is in the board harness, and
-the 1 MHz difference is placement on a path whose RTL is the same in both.
+path. In every build the overall critical path is in the board harness, and
+the spread in estimated Fmax is placement on a path whose RTL is the same in
+all of them.
 
 **What it does not support:** "the checker has no Fmax impact", or using
-106/107 MHz as an Fmax comparison. For Fmax, use the U250 study (`eval/syn`).
-Backing the placement argument on this board would take several
-implementation runs per configuration with different placer directives.
+these MHz figures as an Fmax comparison. For Fmax, use the U250 study
+(`eval/syn`). Backing the placement argument on this board would take
+several implementation runs per configuration with different placer
+directives. Details in `perf_analysis_prelim.md`.
 
 ## 3. Problems found, and what was done
 
@@ -196,6 +203,15 @@ connected:
      `0x80000000`, clears COUT, releases reset, writes the launch DCRs,
      `start`, waits for `busy` to fall while printing COUT, flushes the
      caches, and checks the exit code.
+   - for the checker scripts (`board_run.md` §§9–11) it also issues the
+     claims with the `commit ISSUER [ignore]` op: it snapshots the
+     issuer's 2-bit count in `SETUP_SEQ` (control register `0x30`, 2 bits
+     per tenant), writes the COMMIT, waits for the count to move, and reads
+     the issuer's bit in `SETUP_REFUSED` (`0x34`, 1 bit per tenant). A
+     refused claim holds that tenant: its later `dcrw` and `start [TENANT]`
+     lines are skipped. `ignore` only logs the refusal. Both registers read
+     zero on a bitstream without the checker, and do not exist in the
+     bitstreams of `rtl-freeze-2026-12-04` (use `--old` scripts there).
 5. Success: lines like `>> Starting host part of the code in hostless mode`,
    the `src0`/`src1` buffer dumps and `[+] I am thread ...` in the output,
    `exitcode 0`, and Vivado exiting with status 0. Keep `board_vecadd.log`.
