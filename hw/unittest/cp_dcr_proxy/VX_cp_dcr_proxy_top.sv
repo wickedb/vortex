@@ -42,7 +42,9 @@ module VX_cp_dcr_proxy_top
   output wire [`VX_DCR_DATA_BITS-1:0]  dcr_req_data,
   output wire [QW-1:0]                 dcr_req_issuer,
   input  wire                          dcr_rsp_valid,
-  input  wire [`VX_DCR_DATA_BITS-1:0]  dcr_rsp_data
+  input  wire [`VX_DCR_DATA_BITS-1:0]  dcr_rsp_data,
+  input  wire [2*`VX_CFG_CHECKER_TENANTS-1:0] setup_seq,
+  input  wire [`VX_CFG_CHECKER_TENANTS-1:0]   setup_refused
 );
 
   cmd_t cmd_typed;
@@ -72,7 +74,9 @@ module VX_cp_dcr_proxy_top
     .dcr_req_data   (dcr_req_data),
     .dcr_req_issuer (dcr_req_issuer),
     .dcr_rsp_valid  (dcr_rsp_valid),
-    .dcr_rsp_data   (dcr_rsp_data)
+    .dcr_rsp_data   (dcr_rsp_data),
+    .setup_seq      (setup_seq),
+    .setup_refused  (setup_refused)
   );
 
 endmodule : VX_cp_dcr_proxy_top

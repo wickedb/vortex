@@ -150,7 +150,10 @@ module VX_mem_checker import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     output wire [31:0] cnt_reclaimed,
     output wire [31:0] cnt_foreign,
     output wire [31:0] cnt_leaves,
-    output wire [31:0] cnt_leaves_refused
+    output wire [31:0] cnt_leaves_refused,
+    // Setup outcomes per issuer; see VX_checker_dcr.
+    output wire [2*`VX_CFG_CHECKER_TENANTS-1:0] setup_seq,
+    output wire [`VX_CFG_CHECKER_TENANTS-1:0]   setup_refused
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -204,7 +207,9 @@ module VX_mem_checker import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         .cnt_reclaimed       (cnt_reclaimed),
         .cnt_foreign         (cnt_foreign),
         .cnt_leaves          (cnt_leaves),
-        .cnt_leaves_refused  (cnt_leaves_refused)
+        .cnt_leaves_refused  (cnt_leaves_refused),
+        .setup_seq           (setup_seq),
+        .setup_refused       (setup_refused)
     );
 
     // ---------------------------------------------------------------------

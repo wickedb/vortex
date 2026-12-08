@@ -419,6 +419,11 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
     assign cp_gpu_if.dcr_req_ready = 1'b1;          // Vortex DCR always accepts
     assign cp_gpu_if.dcr_rsp_valid = dcr_rsp_valid;
     assign cp_gpu_if.dcr_rsp_data  = dcr_rsp_data;
+    // Driven by Vortex in the generate below.
+    wire [2*`VX_CFG_CHECKER_TENANTS-1:0] vx_setup_seq;
+    wire [`VX_CFG_CHECKER_TENANTS-1:0]   vx_setup_refused;
+    assign cp_gpu_if.setup_seq     = vx_setup_seq;
+    assign cp_gpu_if.setup_refused = vx_setup_refused;
     // Declared here, well before this first use (the implicit-net footgun);
     // computed next to the drain instances below.
     reg mem_idle_all;
@@ -579,6 +584,8 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
             .dcr_req_issuer	(dcr_req_issuer),
             .dcr_rsp_valid	(dcr_rsp_valid),
             .dcr_rsp_data	(dcr_rsp_data),
+            .setup_seq      (vx_setup_seq),
+            .setup_refused  (vx_setup_refused),
 
             .start          (vx_start),
             .busy			(vx_busy),
@@ -776,6 +783,8 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
 
             .dcr_rsp_valid  (dcr_rsp_valid),
             .dcr_rsp_data   (dcr_rsp_data),
+            .setup_seq      (vx_setup_seq),
+            .setup_refused  (vx_setup_refused),
 
             .start          (vx_start),
             .busy           (vx_busy),
@@ -891,6 +900,10 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
         // into the tag. Every queue is a tenant (header v2); one that has
         // claimed nothing owns nothing.
         localparam CP_CHK_ASHIFT = `CLOG2(FAB_DATA_SIZE);
+        // A copy of Vortex's checkers by construction: the CP waits on
+        // Vortex's outcomes, and this one must agree.
+        wire [2*`VX_CFG_CHECKER_TENANTS-1:0] cp_chk_setup_seq;
+        wire [`VX_CFG_CHECKER_TENANTS-1:0]   cp_chk_setup_refused;
         wire [VX_DCR_ISSUER_WIDTH-1:0] cp_req_issuer = cp_mem_req_tag[VX_DCR_ISSUER_WIDTH-1:0];
         `STATIC_ASSERT(VX_DCR_ISSUER_WIDTH + 2 < `VX_CP_AXI_TID_WIDTH, ("CP device AXI ID cannot carry the issuing queue and the S6 flags"))
         // VX_cp_core puts the S6 flags just above the queue: export, copy.
@@ -978,8 +991,16 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
             `UNUSED_PIN (cnt_headers_written), `UNUSED_PIN (cnt_epoch_bumps),
             `UNUSED_PIN (cnt_rejected),`UNUSED_PIN (cnt_aliased),
             `UNUSED_PIN (cnt_reclaimed), `UNUSED_PIN (cnt_foreign),
-            `UNUSED_PIN (cnt_leaves),    `UNUSED_PIN (cnt_leaves_refused)
+            `UNUSED_PIN (cnt_leaves),    `UNUSED_PIN (cnt_leaves_refused),
+            .setup_seq      (cp_chk_setup_seq),
+            .setup_refused  (cp_chk_setup_refused)
         );
+
+        `UNUSED_VAR ({cp_chk_setup_seq, cp_chk_setup_refused})
+    `ifdef SIMULATION
+        `RUNTIME_ASSERT (cp_chk_setup_seq == vx_setup_seq && cp_chk_setup_refused == vx_setup_refused,
+            ("%t: cp_checker's setup outcomes differ from Vortex's", $time))
+    `endif
 
         assign fab_req_addr[FAB_CP_PORT] = cp_chk_out_addr[`VX_CFG_MEM_ADDR_WIDTH-1:CP_CHK_ASHIFT];
         assign fab_req_tag[FAB_CP_PORT]  = FAB_TAG_WIDTH'(cp_chk_out_tag);

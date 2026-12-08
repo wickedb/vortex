@@ -48,6 +48,12 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
     output wire                             dcr_rsp_valid,
     output wire [VX_DCR_DATA_WIDTH-1:0]     dcr_rsp_data,
 
+    // Checker setup outcomes, per issuer (VX_checker_dcr): a COMMIT/LEAVE
+    // from queue i is done when setup_seq[2i+:2] moves, and was refused if
+    // setup_refused[i] is then set. Zero without the checker.
+    output wire [2*`VX_CFG_CHECKER_TENANTS-1:0] setup_seq,
+    output wire [`VX_CFG_CHECKER_TENANTS-1:0]   setup_refused,
+
     // ctrl/status
     input  wire                             start,
     output wire                             busy,
@@ -240,6 +246,8 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
     localparam CHK_ASHIFT = `CLOG2(L3_SECTOR_SIZE);
 
     VX_dcr_bus_if chk_dcr_if[L3_MEM_PORTS+1]();
+    wire [2*`VX_CFG_CHECKER_TENANTS-1:0] chk_setup_seq     [L3_MEM_PORTS];
+    wire [`VX_CFG_CHECKER_TENANTS-1:0]   chk_setup_refused [L3_MEM_PORTS];
     assign chk_dcr_if[0].req_valid = dcr_bus_if.req_valid;
     assign chk_dcr_if[0].req_data  = dcr_bus_if.req_data;
 
@@ -318,7 +326,9 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
             `UNUSED_PIN (cnt_headers_written), `UNUSED_PIN (cnt_epoch_bumps),
             `UNUSED_PIN (cnt_rejected),`UNUSED_PIN (cnt_aliased),
             `UNUSED_PIN (cnt_reclaimed), `UNUSED_PIN (cnt_foreign),
-            `UNUSED_PIN (cnt_leaves),    `UNUSED_PIN (cnt_leaves_refused)
+            `UNUSED_PIN (cnt_leaves),    `UNUSED_PIN (cnt_leaves_refused),
+            .setup_seq      (chk_setup_seq[i]),
+            .setup_refused  (chk_setup_refused[i])
         );
 
         // Request side: the checker gates what reaches DRAM. Payload fields it
@@ -332,6 +342,19 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
         assign mem_req_byteen[i] = chk_out_byteen;
         assign mem_req_data[i]   = chk_out_data;
         assign mem_req_tag[i]    = chk_out_tag;
+    end
+
+    // Every instance sees each DCR write in the same cycle and installs in
+    // lockstep, so port 0's outcomes stand for all of them.
+    assign setup_seq     = chk_setup_seq[0];
+    assign setup_refused = chk_setup_refused[0];
+    for (genvar i = 1; i < L3_MEM_PORTS; ++i) begin : g_chk_lockstep
+        `UNUSED_VAR (chk_setup_seq[i])
+        `UNUSED_VAR (chk_setup_refused[i])
+    `ifdef SIMULATION
+        `RUNTIME_ASSERT (reset || (chk_setup_seq[i] == chk_setup_seq[0] && chk_setup_refused[i] == chk_setup_refused[0]),
+            ("%t: checker%0d's setup outcomes differ from checker0's", $time, i))
+    `endif
     end
 
     // The checkers only observe DCR writes; the clusters' path (below) is the
@@ -360,6 +383,8 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
         assign mem_rsp_ready[i] = mem_bus_if[i].rsp_ready;
     end
     assign label_epochs = '0;
+    assign setup_seq     = '0;
+    assign setup_refused = '0;
     `UNUSED_VAR (dcr_req_issuer)   // only the checker's setup path reads it
 `endif
 

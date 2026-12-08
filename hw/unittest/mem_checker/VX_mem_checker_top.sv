@@ -79,7 +79,9 @@ module VX_mem_checker_top import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     output wire [31:0] cnt_reclaimed,
     output wire [31:0] cnt_foreign,
     output wire [31:0] cnt_leaves,
-    output wire [31:0] cnt_leaves_refused
+    output wire [31:0] cnt_leaves_refused,
+    output wire [2*`VX_CFG_CHECKER_TENANTS-1:0] setup_seq,
+    output wire [`VX_CFG_CHECKER_TENANTS-1:0]   setup_refused
 );
     VX_dcr_bus_if dcr_in_if();
     VX_dcr_bus_if dcr_out_if();
@@ -158,7 +160,9 @@ module VX_mem_checker_top import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         .cnt_reclaimed       (cnt_reclaimed),
         .cnt_foreign         (cnt_foreign),
         .cnt_leaves          (cnt_leaves),
-        .cnt_leaves_refused  (cnt_leaves_refused)
+        .cnt_leaves_refused  (cnt_leaves_refused),
+        .setup_seq           (setup_seq),
+        .setup_refused       (setup_refused)
     );
 
 endmodule

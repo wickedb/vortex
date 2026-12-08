@@ -26,6 +26,10 @@
 // The most-recent read response is published on `last_rsp_data` and is
 // also exposed on the AXI-Lite regfile so the host can poll it after
 // observing the seqnum advance.
+//
+// A write of the checker's BUF_COMMIT or BUF_LEAVE retires only once the
+// checker has resolved it (S_WAIT_SETUP: the queue's setup_seq moves), so the
+// queue's next command never runs ahead of its claim.
 // ============================================================================
 
 module VX_cp_dcr_proxy
@@ -77,13 +81,18 @@ module VX_cp_dcr_proxy
   output logic [`VX_DCR_DATA_BITS-1:0] dcr_req_data,
   output logic [QW-1:0]                dcr_req_issuer,
   input  wire                          dcr_rsp_valid,
-  input  wire  [`VX_DCR_DATA_BITS-1:0] dcr_rsp_data
+  input  wire  [`VX_DCR_DATA_BITS-1:0] dcr_rsp_data,
+  // The checker's per-queue setup outcomes (VX_checker_dcr).
+  input  wire  [2*`VX_CFG_CHECKER_TENANTS-1:0] setup_seq,
+  input  wire  [`VX_CFG_CHECKER_TENANTS-1:0]   setup_refused
 );
+  `UNUSED_VAR (setup_refused)
 
-  typedef enum logic [1:0] {
+  typedef enum logic [2:0] {
     S_IDLE,
     S_REQ,           // hold dcr_req_valid until consumed (single cycle here)
     S_WAIT_RSP,      // read commands only
+    S_WAIT_SETUP,    // a checker COMMIT/LEAVE, until the checker resolves it
     S_DONE
   } state_e;
 
@@ -113,6 +122,15 @@ module VX_cp_dcr_proxy
   // VX_CFG_CHECKER_DEBUG_READS is always defined (0 by default).
   wire refuse_read = (`VX_CFG_CHECKER_DEBUG_READS == 0) && is_read && is_checker_addr(cmd_addr);
   logic [QW-1:0] q_r;
+  logic [1:0]    seq_snap;   // the queue's setup_seq when its write went out
+
+`ifdef VX_CFG_CHECKER_ENABLE
+  `STATIC_ASSERT(NUM_QUEUES <= `VX_CFG_CHECKER_TENANTS, ("a queue's issuer has no setup outcome in the checker"))
+  wire pending_is_setup = !pending_is_read && !pending_is_flush && is_setup_op_addr(pending_addr);
+`else
+  wire pending_is_setup = 1'b0;   // nothing answers
+`endif
+  wire [1:0] q_seq     = setup_seq[2 * 32'(q_r) +: 2];
 
   always_ff @(posedge clk) begin
     if (reset) begin
@@ -125,6 +143,7 @@ module VX_cp_dcr_proxy
       flush_total      <= '0;
       flush_cid        <= '0;
       q_r              <= '0;
+      seq_snap         <= '0;
     end else begin
       case (state)
         S_IDLE: begin
@@ -155,9 +174,19 @@ module VX_cp_dcr_proxy
         S_REQ: begin
           // The Vortex DCR bus consumes the request in a single cycle
           // (req_valid handshakes combinationally; no req_ready backpressure).
-          if (pending_is_read || pending_is_flush)
+          if (pending_is_read || pending_is_flush) begin
             state <= S_WAIT_RSP;
-          else
+          end else if (pending_is_setup) begin
+            // The write has not reached the checker yet, so this is the
+            // count before it; the queue has nothing else outstanding there.
+            seq_snap <= q_seq;
+            state    <= S_WAIT_SETUP;
+          end else begin
+            state <= S_DONE;
+          end
+        end
+        S_WAIT_SETUP: begin
+          if (q_seq != seq_snap)
             state <= S_DONE;
         end
         S_WAIT_RSP: begin
@@ -207,5 +236,9 @@ module VX_cp_dcr_proxy
   assign shadow_idx     = shadow_index(cmd_addr);
   assign shadow_wr_data = cmd_data;
   assign blocked        = (state == S_IDLE) && grant && refuse_read;
+
+`ifndef VX_CFG_CHECKER_ENABLE
+  `UNUSED_VAR (setup_seq)
+`endif
 
 endmodule : VX_cp_dcr_proxy

@@ -272,6 +272,12 @@ package VX_cp_pkg;
         && (addr <  `VX_DCR_ADDR_BITS'(`VX_DCR_CHECKER_STATE_END));
   endfunction
 
+  // The checker writes that resolve with an outcome (VX_checker_dcr).
+  function automatic logic is_setup_op_addr(input logic [`VX_DCR_ADDR_BITS-1:0] addr);
+    return (addr == `VX_DCR_ADDR_BITS'(`VX_DCR_CHECKER_BUF_COMMIT))
+        || (addr == `VX_DCR_ADDR_BITS'(`VX_DCR_CHECKER_BUF_LEAVE));
+  endfunction
+
 endpackage : VX_cp_pkg
 
 `IGNORE_UNUSED_END

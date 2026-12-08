@@ -389,6 +389,10 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
     assign cp_gpu_if.dcr_req_ready = 1'b1;          // Vortex DCR always accepts
     assign cp_gpu_if.dcr_rsp_valid = vx_dcr_rsp_valid;
     assign cp_gpu_if.dcr_rsp_data  = vx_dcr_rsp_data;
+    wire [2*`VX_CFG_CHECKER_TENANTS-1:0] vx_setup_seq;
+    wire [`VX_CFG_CHECKER_TENANTS-1:0]   vx_setup_refused;
+    assign cp_gpu_if.setup_seq     = vx_setup_seq;
+    assign cp_gpu_if.setup_refused = vx_setup_refused;
 
     // ========================================================================
     // CP host-memory bridge — axi_host -> VX_membus_from_axi -> CCI-P.
@@ -754,6 +758,8 @@ module vortex_afu import ccip_if_pkg::*; import local_mem_cfg_pkg::*; import VX_
         .dcr_req_issuer (vx_dcr_req_issuer),
         .dcr_rsp_valid  (vx_dcr_rsp_valid),
         .dcr_rsp_data   (vx_dcr_rsp_data),
+        .setup_seq      (vx_setup_seq),
+        .setup_refused  (vx_setup_refused),
 
         .start          (vx_start),
         .busy           (vx_busy),

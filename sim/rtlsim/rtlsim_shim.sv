@@ -51,6 +51,10 @@ module rtlsim_shim import VX_gpu_pkg::*; #(
     output wire                             dcr_rsp_valid,
     output wire [VX_DCR_DATA_WIDTH-1:0]     dcr_rsp_data,
 
+    // Checker setup outcomes per issuer, for the C++ command processor.
+    output wire [2*`VX_CFG_CHECKER_TENANTS-1:0] setup_seq,
+    output wire [`VX_CFG_CHECKER_TENANTS-1:0]   setup_refused,
+
     // ctrl/status
     input  wire                             start,
     output wire                             busy
@@ -103,6 +107,8 @@ module rtlsim_shim import VX_gpu_pkg::*; #(
 
         .dcr_rsp_valid  (dcr_rsp_valid),
         .dcr_rsp_data   (dcr_rsp_data),
+        .setup_seq      (setup_seq),
+        .setup_refused  (setup_refused),
 
         .start          (start),
         .busy           (busy),

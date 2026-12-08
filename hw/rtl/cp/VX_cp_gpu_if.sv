@@ -42,15 +42,22 @@ interface VX_cp_gpu_if;
   logic busy;
   logic start_ack;
 
+  // Checker setup outcomes per queue (Vortex's setup_seq/setup_refused):
+  // the DCR proxy waits on them after a COMMIT or LEAVE.
+  logic [2*`VX_CFG_CHECKER_TENANTS-1:0] setup_seq;
+  logic [`VX_CFG_CHECKER_TENANTS-1:0]   setup_refused;
+
   modport master (
     output dcr_req_valid, dcr_req_rw, dcr_req_addr, dcr_req_data, dcr_req_issuer,
     input  dcr_req_ready, dcr_rsp_valid, dcr_rsp_data, busy, start_ack,
+    input  setup_seq, setup_refused,
     output start
   );
 
   modport slave (
     input  dcr_req_valid, dcr_req_rw, dcr_req_addr, dcr_req_data, dcr_req_issuer,
     output dcr_req_ready, dcr_rsp_valid, dcr_rsp_data, busy, start_ack,
+    output setup_seq, setup_refused,
     input  start
   );
 endinterface : VX_cp_gpu_if

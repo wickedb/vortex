@@ -18,6 +18,15 @@
 // different requests, decided by where they came from rather than by a value
 // the writer chose (P1_and_taint_specv2.md D1-D3).
 //
+// Every COMMIT and LEAVE resolves exactly once, and its outcome goes back to
+// its issuer: setup_seq[i] counts issuer i's resolved operations (mod 4) and
+// setup_refused[i] says whether the latest one installed nothing. A producer
+// that snapshots setup_seq[i] before its write and waits for it to move knows
+// the operation is done and whether it was refused, whatever the register
+// stages between it and the checker. The command processor waits so, which
+// keeps a queue's next command behind its claim and the pending FIFO from
+// ever filling.
+//
 // Reachability, as distinct from authorship, is closed elsewhere: the whole
 // 0x300-0x340 window is refused when it arrives from a device-resident,
 // tenant-writable command bundle. In SimX that filter lives in
@@ -79,7 +88,13 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     output wire [31:0]               cnt_foreign,
     // Release (S2): BUF_LEAVE applied, and refused.
     output wire [31:0]               cnt_leaves,
-    output wire [31:0]               cnt_leaves_refused
+    output wire [31:0]               cnt_leaves_refused,
+
+    // Per issuer: resolved COMMIT/LEAVE count (mod 4) and whether the latest
+    // one was refused (foreign, rejected, aliased, a refused leave, or
+    // dropped). A zero-size COMMIT resolves as not refused.
+    output wire [2*`VX_CFG_CHECKER_TENANTS-1:0] setup_seq,
+    output wire [`VX_CFG_CHECKER_TENANTS-1:0]   setup_refused
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -159,6 +174,7 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
 
     // The operation being installed, latched from the pending FIFO: a claim
     // (owner set {issuer} | joint) or a leave by the issuer (ins_leave).
+    reg [`UP(`CLOG2(NUM_ISSUERS))-1:0] ins_iss;
     reg                   ins_leave;
     reg [CHK_TENANTS-1:0] ins_self, ins_owners;
     reg [2:0]             ins_perms, ins_shared;
@@ -254,10 +270,12 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     // installing -- with several queues, routinely. Each accepted COMMIT or
     // LEAVE is snapshotted here and the installer drains them in order. The
     // snapshot is what makes a later staging write by the same tenant unable
-    // to alter an operation it has already issued.
+    // to alter an operation it has already issued. A producer that waits on
+    // setup_seq has at most one operation here.
     // ---------------------------------------------------------------------
     localparam PEND_DEPTH = 2 * NUM_ISSUERS;
-    localparam PEND_W     = 1 + 2 * CHK_TENANTS + 2 * CHK_BUF_ID_W + 3 + 3 + 32
+    localparam ISS_W      = `UP(`CLOG2(NUM_ISSUERS));
+    localparam PEND_W     = ISS_W + 1 + 2 * CHK_TENANTS + 2 * CHK_BUF_ID_W + 3 + 3 + 32
                           + CHK_OWNER_W + 1;
     wire              pend_empty, pend_full, pend_pop;
     wire [PEND_W-1:0] pend_out;
@@ -274,7 +292,7 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         .reset    (reset),
         .push     (pend_push),
         .pop      (pend_pop),
-        .data_in  ({leave_accept, iss_bit, iss_bit | stg_joint[iss], first_of, last_of,
+        .data_in  ({iss, leave_accept, iss_bit, iss_bit | stg_joint[iss], first_of, last_of,
                     stg_perms[iss], stg_shared[iss], stg_epoch[iss],
                     stg_grantee[iss], stg_confined[iss]}),
         .data_out (pend_out),
@@ -285,6 +303,7 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         `UNUSED_PIN (size)
     );
 
+    wire [ISS_W-1:0]        p_iss;
     wire                    p_leave;
     wire [CHK_TENANTS-1:0]  p_self, p_owners;
     wire [CHK_BUF_ID_W-1:0] p_first, p_last;
@@ -292,7 +311,7 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     wire [31:0]             p_epoch;
     wire [CHK_OWNER_W-1:0]  p_grantee;
     wire                    p_confined;
-    assign {p_leave, p_self, p_owners, p_first, p_last, p_perms, p_shared, p_epoch,
+    assign {p_iss, p_leave, p_self, p_owners, p_first, p_last, p_perms, p_shared, p_epoch,
             p_grantee, p_confined} = pend_out;
     wire start_install = !pend_empty;
 
@@ -384,6 +403,7 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
             foreign_r    <= '0;
             leaves_r     <= '0;
             leaves_refused_r <= '0;
+            ins_iss      <= '0;
             ins_leave    <= 1'b0;
             ins_self     <= '0;
             ins_owners   <= '0;
@@ -409,6 +429,7 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
                         refuse_alias <= p_span_alias;
                         refuse_owner <= 1'b0;
                         reclaim_acc  <= '0;
+                        ins_iss      <= p_iss;
                         ins_leave    <= p_leave;
                         ins_self     <= p_self;
                         ins_owners   <= p_owners;
@@ -491,6 +512,42 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
 
     assign pend_pop = (state == ST_IDLE) && start_install;
 
+    // ---------------------------------------------------------------------
+    // Outcomes back to the issuer. A COMMIT/LEAVE that is not queued resolves
+    // in the cycle it arrives (a foreign commit, a refused leave, a drop, or
+    // a zero-size commit, which installs nothing and is not a refusal); a
+    // queued one resolves at the installer's DONE.
+    // ---------------------------------------------------------------------
+    wire imm_resolve = (is_commit || is_leave) && !pend_push;
+    wire imm_refused = pend_drop || refuse_foreign || refuse_leave;
+    wire ins_resolve = (state == ST_DONE);
+    wire ins_refused = refuse_owner || refuse_alias;
+
+    reg [1:0] seq_r     [NUM_ISSUERS];
+    reg       refused_r [NUM_ISSUERS];
+
+    always @(posedge clk) begin
+        if (reset) begin
+            for (int i = 0; i < NUM_ISSUERS; ++i) begin
+                seq_r[i]     <= '0;
+                refused_r[i] <= 1'b0;
+            end
+        end else begin
+            for (int i = 0; i < NUM_ISSUERS; ++i) begin
+                automatic logic imm = imm_resolve && (32'(iss) == i);
+                automatic logic ins = ins_resolve && (32'(ins_iss) == i);
+                seq_r[i] <= seq_r[i] + 2'(imm) + 2'(ins);
+                if (imm || ins)
+                    refused_r[i] <= (imm && imm_refused) || (ins && ins_refused);
+            end
+        end
+    end
+
+    for (genvar i = 0; i < NUM_ISSUERS; ++i) begin : g_setup_out
+        assign setup_seq[2*i +: 2] = seq_r[i];
+        assign setup_refused[i]    = refused_r[i];
+    end
+
     // The check path stalls while a claim installs or waits to.
     assign install_busy = (state != ST_IDLE) || !pend_empty;
 
@@ -519,8 +576,9 @@ module VX_checker_dcr import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     assign cnt_leaves_refused  = leaves_refused_r;
 
 `ifdef SIMULATION
-    // PEND_DEPTH covers two outstanding COMMITs per tenant. More than that
-    // before the installer catches up would lose a claim; say so loudly.
+    // PEND_DEPTH covers two outstanding COMMITs per tenant. A producer that
+    // waits on setup_seq keeps one; more than that before the installer
+    // catches up loses a claim (reported as refused), so say so loudly.
     `RUNTIME_ASSERT (reset || !pend_drop, ("%t: %s COMMIT from issuer %0d dropped: %0d claims already pending", $time, INSTANCE_ID, dcr_issuer, PEND_DEPTH))
 `endif
 

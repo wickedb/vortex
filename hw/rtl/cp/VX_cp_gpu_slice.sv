@@ -57,15 +57,19 @@ module VX_cp_gpu_slice (
     // start_ack and busy share this one register, so they reach the CP in
     // the same cycle they left the GPU, whatever the depth of the crossing.
     // RESETW resets the top bits: start_ack and rsp_valid; busy/data need none.
+    // The setup outcomes ride with them; the proxy compares counts, so the
+    // register's latency does not matter.
     VX_pipe_register #(
-        .DATAW  (2 + 1 + `VX_DCR_DATA_BITS),
+        .DATAW  (2 + 1 + `VX_DCR_DATA_BITS + 3 * `VX_CFG_CHECKER_TENANTS),
         .RESETW (2)
     ) rsp_reg (
         .clk      (clk),
         .reset    (reset),
         .enable   (1'b1),
-        .data_in  ({gpu_side.start_ack, gpu_side.dcr_rsp_valid, gpu_side.busy, gpu_side.dcr_rsp_data}),
-        .data_out ({cp_side.start_ack,  cp_side.dcr_rsp_valid,  cp_side.busy,  cp_side.dcr_rsp_data})
+        .data_in  ({gpu_side.start_ack, gpu_side.dcr_rsp_valid, gpu_side.busy, gpu_side.dcr_rsp_data,
+                    gpu_side.setup_seq, gpu_side.setup_refused}),
+        .data_out ({cp_side.start_ack,  cp_side.dcr_rsp_valid,  cp_side.busy,  cp_side.dcr_rsp_data,
+                    cp_side.setup_seq,  cp_side.setup_refused})
     );
 
 endmodule

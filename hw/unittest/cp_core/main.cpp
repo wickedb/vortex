@@ -221,6 +221,8 @@ struct GpuModel {
         top->gpu_dcr_rsp_data  = rsp_data;
         top->gpu_busy = (busy_cnt > 0);
         top->gpu_start_ack = ack_pend;
+        top->gpu_setup_seq = 0;
+        top->gpu_setup_refused = 0;
     }
     template <typename T>
     void posedge_update(T* top) {

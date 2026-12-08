@@ -121,6 +121,8 @@ module VX_cp_core_top
   output wire                       gpu_start,
   input  wire                       gpu_busy,
   input  wire                       gpu_start_ack,
+  input  wire [2*`VX_CFG_CHECKER_TENANTS-1:0] gpu_setup_seq,
+  input  wire [`VX_CFG_CHECKER_TENANTS-1:0]   gpu_setup_refused,
 
   // ---- IRQ ----
   output wire                       irq,
@@ -228,6 +230,8 @@ module VX_cp_core_top
   assign gpu_start         = gpu_if_inst.start;
   assign gpu_if_inst.busy  = gpu_busy;
   assign gpu_if_inst.start_ack = gpu_start_ack;
+  assign gpu_if_inst.setup_seq     = gpu_setup_seq;
+  assign gpu_if_inst.setup_refused = gpu_setup_refused;
 
   VX_cp_core #(
     .NUM_QUEUES (NUM_QUEUES),

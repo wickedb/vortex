@@ -31,7 +31,9 @@
 //   9. A read of the checker window is refused: no bus request, one blocked
 //      pulse, response 0.
 //  10. A write to the checker window is NOT refused: it reaches the bus with
-//      its issuer (the checker judges it).
+//      its issuer (the checker judges it). A COMMIT then waits for its
+//      queue's setup_seq to move (another queue's move does not count).
+//  11. A LEAVE waits likewise.
 // ============================================================================
 
 #include "vl_simulator.h"
@@ -111,6 +113,8 @@ int main(int argc, char** argv) {
     sim->shadow_rd_data = 0;
     sim->dcr_rsp_valid = 0;
     sim->dcr_rsp_data  = 0;
+    sim->setup_seq     = 0;
+    sim->setup_refused = 0;
     set_cmd(sim.operator->(), 0);
     tick = sim.reset(tick);
 
@@ -284,7 +288,7 @@ int main(int argc, char** argv) {
     EXPECT(sim->last_rsp_data == 0,  "refused read: response must be 0");
     cycle(sim, tick);
 
-    // ----- Test 10: a checker-window write reaches the bus. -----
+    // ----- Test 10: a checker-window write reaches the bus and waits. -----
     set_cmd(sim.operator->(), OP_DCR_WRITE, 0x305, 1);  // VX_DCR_CHECKER_BUF_COMMIT
     sim->grant   = 1;
     sim->grant_q = 3;
@@ -296,8 +300,40 @@ int main(int argc, char** argv) {
     EXPECT(sim->dcr_req_valid == 1 && sim->dcr_req_addr == 0x305, "checker write: must reach the bus");
     EXPECT(sim->dcr_req_issuer == 3, "checker write: must carry its issuer");
     cycle(sim, tick);
+    for (int i = 0; i < 5; ++i) {
+        sim->eval();
+        EXPECT(sim->done == 0 && sim->dcr_req_valid == 0, "commit: no done before its outcome");
+        cycle(sim, tick);
+    }
+    // Queue 1 resolves something: not queue 3's outcome.
+    sim->setup_seq     = 1u << (2 * 1);
+    sim->setup_refused = 1u << 1;
+    cycle(sim, tick);
     sim->eval();
-    EXPECT(sim->done == 1, "checker write: done");
+    EXPECT(sim->done == 0, "commit: another queue's outcome must not end the wait");
+    // Queue 3's commit resolves, refused.
+    sim->setup_seq     |= 1u << (2 * 3);
+    sim->setup_refused |= 1u << 3;
+    cycle(sim, tick);
+    sim->eval();
+    EXPECT(sim->done == 1, "commit: done once its outcome is in");
+    cycle(sim, tick);
+    sim->eval();
+    EXPECT(sim->done == 0 && sim->idle == 1, "commit: one done pulse");
+
+    // ----- Test 11: a leave waits for its outcome too. -----
+    set_cmd(sim.operator->(), OP_DCR_WRITE, 0x30B, 1);  // VX_DCR_CHECKER_BUF_LEAVE
+    sim->grant = 1;
+    cycle(sim, tick);
+    sim->grant = 0;
+    cycle(sim, tick);
+    sim->eval();
+    EXPECT(sim->done == 0, "leave: waits for its outcome");
+    sim->setup_seq     = (sim->setup_seq & ~(3u << 6)) | (2u << 6);
+    sim->setup_refused |= 1u << 3;
+    cycle(sim, tick);
+    sim->eval();
+    EXPECT(sim->done == 1, "leave: done once its outcome is in");
     cycle(sim, tick);
 
     std::printf("PASSED\n");

@@ -112,6 +112,11 @@ static void revoke(uint32_t owner, uint32_t new_epoch, int issuer = -1) {
   tick(2);
 }
 
+// Issuer i's setup outcome: resolved COMMIT/LEAVE count (mod 4), and whether
+// the latest one was refused.
+static uint32_t seq_of(uint32_t i)     { return (uint32_t(sim->setup_seq) >> (2 * i)) & 3u; }
+static bool     refused_of(uint32_t i) { return (uint32_t(sim->setup_refused) >> i) & 1u; }
+
 // Present one request and hold it until the checker accepts it.
 static void accept(uint64_t addr, bool is_write, uint32_t owner, bool fetch = false) {
   sim->req_valid = 1;
@@ -453,6 +458,34 @@ int main(int argc, char** argv) {
     expect(!access(J, false, 1), "v2: ...owner 1 still owns J");
     leave(K, GRANULE, /*eid*/1);
     expect(sim->cnt_leaves_refused == lr0 + 3, "v2: a non-owner cannot leave");
+
+    // V5b. Every COMMIT and LEAVE resolves once, to its issuer, with its
+    //      outcome; the other issuers' outcomes do not move.
+    {
+      const uint64_t U = 100 * GRANULE;
+      const uint32_t s0 = seq_of(0), s1 = seq_of(1), s2 = seq_of(2);
+      const bool r1 = refused_of(1);
+      claim(U, GRANULE, 0, RW, 0, VX_CHECKER_GRANT_NO_EXPIRY);
+      expect(seq_of(0) == ((s0 + 1) & 3) && !refused_of(0), "outcome: an installed claim, not refused");
+      expect(seq_of(1) == s1 && refused_of(1) == r1, "outcome: issuer 1 untouched");
+      claim(U, GRANULE, 1, RW, 0, VX_CHECKER_GRANT_NO_EXPIRY);
+      expect(seq_of(1) == ((s1 + 1) & 3) && refused_of(1), "outcome: a claim on another's granule, refused");
+      claim(U, GRANULE, 0, RW, 0, VX_CHECKER_GRANT_NO_EXPIRY, /*issuer*/2);
+      expect(seq_of(2) == ((s2 + 1) & 3) && refused_of(2), "outcome: a foreign commit, refused at once");
+      expect(seq_of(0) == ((s0 + 1) & 3), "outcome: ...and not counted to the named owner");
+      claim(U, GRANULE, 0, RW, 0, VX_CHECKER_GRANT_NO_EXPIRY);
+      expect(seq_of(0) == ((s0 + 2) & 3) && !refused_of(0), "outcome: a re-claim by the owner, not refused");
+      claim(U, 0, 0, RW, 0, VX_CHECKER_GRANT_NO_EXPIRY);
+      expect(seq_of(0) == ((s0 + 3) & 3) && !refused_of(0), "outcome: a zero-size commit resolves, not refused");
+      leave(U, GRANULE, /*eid*/0);
+      expect(seq_of(0) == s0 && refused_of(0), "outcome: the last owner's leave, refused");
+      leave(U, GRANULE, /*eid*/1);
+      expect(seq_of(1) == ((s1 + 2) & 3) && refused_of(1), "outcome: a non-owner's leave, refused");
+      claim(J + 0, GRANULE, 0, RW, 0, VX_CHECKER_GRANT_NO_EXPIRY);
+      expect(seq_of(0) == ((s0 + 1) & 3) && refused_of(0), "outcome: a claim on a granule owner 1 holds, refused");
+      claim(104 * GRANULE, GRANULE, 0, RW, 0, VX_CHECKER_GRANT_NO_EXPIRY);
+      expect(!refused_of(0), "outcome: refused is the latest operation's, not sticky");
+    }
 
     // V6. A grant names its grantee.
     claim(T, GRANULE, 0, RW, VX_CHECKER_PERM_R, VX_CHECKER_GRANT_NO_EXPIRY, -1, /*grantee*/2);

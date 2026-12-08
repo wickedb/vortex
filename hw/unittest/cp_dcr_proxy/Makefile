@@ -15,6 +15,9 @@ SRCS := $(SRC_DIR)/main.cpp
 
 DBG_TRACE_FLAGS :=
 
+# With the checker, a claim or leave waits for its outcome (test 10).
+CONFIGS += -DVX_CFG_CHECKER_ENABLE
+
 # DCR proxy uses cmd_t from VX_cp_pkg.
 RTL_PKGS := $(RTL_DIR)/VX_gpu_pkg.sv $(RTL_DIR)/VX_trace_pkg.sv \
             $(RTL_DIR)/cp/VX_cp_pkg.sv

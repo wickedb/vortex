@@ -475,7 +475,9 @@ module VX_cp_core
     .dcr_req_data   (px_req_data),
     .dcr_req_issuer (px_req_issuer),
     .dcr_rsp_valid  (gpu_if_int.dcr_rsp_valid),
-    .dcr_rsp_data   (gpu_if_int.dcr_rsp_data)
+    .dcr_rsp_data   (gpu_if_int.dcr_rsp_data),
+    .setup_seq      (gpu_if_int.setup_seq),
+    .setup_refused  (gpu_if_int.setup_refused)
   );
 
   // The GPU's DCR bus: the launch while it replays, the proxy otherwise.
