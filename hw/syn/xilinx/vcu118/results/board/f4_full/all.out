@@ -1,0 +1,8 @@
+vecadd rc=0
+twotenant rc=0
+confine_main rc=0
+confine_noclean rc=0
+confine_trusting rc=0
+squat_squat rc=0
+squat_ignore rc=0
+squat_nosquat rc=0

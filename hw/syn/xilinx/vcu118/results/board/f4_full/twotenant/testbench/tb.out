@@ -1,0 +1,8 @@
+tb: load 176 bytes at 0x80000000
+tb: claim: secret -> tenant 0, R|W, no expiry (issuer 0)
+tb: launch as tenant 0
+tb: run done, RUN_CYCLES=17464 start_ack=1
+tb: launch as tenant 1
+tb: run done, RUN_CYCLES=25424 start_ack=1
+tb: DCR writes 42, cycles 126371, DECERR beats 0, PASSED
+rc=0

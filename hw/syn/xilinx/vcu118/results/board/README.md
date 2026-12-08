@@ -60,3 +60,33 @@ Provenance notes:
   poll. This led to the `waitidle` change described in `board_run.md` §9.
   The top-level files in `twotenant_control/` are the rerun with the fixed
   `vx_host.tcl`.
+
+## After the setup-path fix (`rtl-freeze-2026-12-08`)
+
+`f4_enforce/` and `f4_full/` hold every board run repeated on the
+bitstreams built at the tag (checksums in `../synth/README.md`), plus the
+new squat runs. The bitstream was programmed from the top of each folder
+(not included); `vx_host.tcl` there is the tag's version, which adds the
+`commit` op. Each run folder holds a `testbench/` folder with the same
+script run on the tag's Verilator testbench. All 60 board dumps are
+byte-identical to the testbench's.
+
+| Run | Script | enforce | full (control) |
+|---|---|---|---|
+| `vecadd` | `vecadd.vxh` | PASSED | PASSED |
+| `twotenant` | `twotenant.vxh` | `--expect enforce` PASSED | `--expect control` PASSED |
+| `confine_main` | `confine.vxh` | `enforce` PASSED | `control` PASSED |
+| `confine_noclean` | `--no-clean` | PASSED | PASSED |
+| `confine_trusting` | `--trusting` | PASSED | PASSED |
+| `squat_squat` | `vxh_squat.py` | `held`: H's commit REFUSED, H held, its start skipped | `held`, the same |
+| `squat_ignore` | `--ignore` | `leak`: 64/64 | `leak`: 64/64 |
+| `squat_nosquat` | `--no-squat` | `denied`: 64/64 poison | `leak` (report-only) |
+
+The `twotenant` and `confine` scripts and kernels are the same files as
+before the fix (same MD5). Their dumps are byte-identical to the pre-fix
+runs wherever a pre-fix dump exists. The pre-fix testbench never ran
+`confine --no-clean` or `--trusting` on full.
+
+The squat `.vxh` MD5s: `squat_squat` `32dff2e9f3b4dbc5e454b77ae09cacf4`,
+`squat_ignore` `069f72aff12f0c474d066be2df02576d`, `squat_nosquat`
+`7d77ca6417ee46fa03d46e6f33f59fc1` (the same for both builds).

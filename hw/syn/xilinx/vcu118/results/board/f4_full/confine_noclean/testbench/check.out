@@ -1,0 +1,10 @@
+images unchanged                           expected 0x5ec00000.. : ok
+train: joint output lands                  expected 0x5e65a5a5.. : ok
+train: launder into M's buffer             expected 0x5ec00000.. : ok
+train: launder into unclaimed              expected 0x5ec00000.. : ok
+export before release                      expected 0x5e65a5a5.. : ok
+export after release (no clean)            expected 0x5e65a5a5.. : ok
+phase 0 tasks per core: core0=32 core1=32
+phase 1 tasks per core: core0=32 core1=32
+phase 2 tasks per core: core0=32 core1=32
+confine (control, no clean): PASSED
