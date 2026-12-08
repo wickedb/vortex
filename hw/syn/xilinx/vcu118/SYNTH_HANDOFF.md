@@ -7,21 +7,28 @@ what to bring back.
 
 ## Goal
 
-Get post-route area and timing for two builds on the VCU118's device
-(`xcvu9p-flga2104-2L-e`), using the same block design and settings for both:
+Get post-route area and timing for four builds on the VCU118's device
+(`xcvu9p-flga2104-2L-e`), using the same block design and settings for all:
 
 | Build | `VX_CONFIGS` |
 |---|---|
-| **full** (the default) | `-DVX_CFG_NUM_CORES=2 -DVX_CFG_L2_ENABLE -DVX_CFG_L3_ENABLE -DVX_CFG_CHECKER_ENABLE -DVX_CFG_CHECKER_TAINT_ENABLE -DVX_CFG_CHECKER_TENANT_FROM_LAUNCH` |
 | **plain** | `-DVX_CFG_NUM_CORES=2 -DVX_CFG_L2_ENABLE -DVX_CFG_L3_ENABLE` |
+| **full** (the default) | plain + `-DVX_CFG_CHECKER_ENABLE -DVX_CFG_CHECKER_TAINT_ENABLE -DVX_CFG_CHECKER_TENANT_FROM_LAUNCH` |
+| **enforce** | full + `-DVX_CFG_CHECKER_ENFORCE=1` |
+| **enforcent** | enforce without `-DVX_CFG_CHECKER_TAINT_ENABLE`: isolates taint's area |
 
-The paper reports plain vs full. Each build also gives a bitstream, and the
-full one is what the board run uses (step 7).
+The paper reports enforce − plain for the checker's area, and enforce −
+enforcent for taint's. Each build also gives a bitstream. The board uses
+full (the report-only control) and enforce (step 7, `board_run.md`).
 
-Revision: tag `rtl-freeze-2026-12-04` on branch `sec-mem-checker`. Its RTL
-equals `eval-v1` (`16f2c7ad2`) plus one setup-path fix (F1, a self-aliasing
-claim is refused). It was re-validated cycle-identical to `eval-v1` on
-4 Dec 2026.
+Revision: tag `rtl-freeze-2026-12-08` (`4ece03874`) on branch `setup-fix`.
+Its RTL is `rtl-freeze-2026-12-04` plus the setup-path fix of 8 Dec: a
+claim's outcome goes back to its issuer, the command processor waits for
+it, and a refused claim stops its queue (`bug_fix_handoff.md`). The fix
+leaves every rtlsim benchmark cycle count unchanged. Before the fix, the
+builds were made at `rtl-freeze-2026-12-04` on `sec-mem-checker`: plain and
+full on 4 Dec, enforce on 7 Dec. That RTL equals `eval-v1` (`16f2c7ad2`)
+plus F1 (a self-aliasing claim is refused).
 
 ## Rules
 
@@ -29,13 +36,13 @@ claim is refused). It was re-validated cycle-identical to `eval-v1` on
   this directory. Make it a separate commit and give the reason.
 - Commits use author and committer `wickedb <wickedb@users.noreply.github.com>`,
   with no Co-Authored-By trailers. **Don't push.** The owner reviews first.
-- Use the same `CLK_FREQ_MHZ`, directives and Vivado version for plain and
-  full. If something has to change for one, change it for both.
+- Use the same `CLK_FREQ_MHZ`, directives and Vivado version for every
+  build. If something has to change for one, change it for all of them.
 
 ## 1. Clone
 
 ```
-git clone -b sec-mem-checker <repo-url> vortex     # or: git checkout rtl-freeze-2026-12-04
+git clone -b setup-fix <repo-url> vortex           # then: git checkout rtl-freeze-2026-12-08
 cd vortex
 ```
 
@@ -51,7 +58,7 @@ No submodules are needed: the board build doesn't use `third_party/`.
   `project.tcl` pins IP versions (`clk_wiz:6.0`, `proc_sys_reset:5.0`,
   `jtag_axi:1.2`, `smartconnect:1.0`, `axi_bram_ctrl:4.1`, `blk_mem_gen:8.4`).
   On a newer Vivado, `make bd` fails on the first one that no longer exists.
-  Raise those version strings in `project.tcl` (one commit, both builds),
+  Raise those version strings in `project.tcl` (one commit, all builds),
   or pass `VCU_BOARD_PART` for a newer board-file revision.
 - **Verilator.** `gen_sources.sh` uses it to preprocess the RTL into
   `project_1/src`. Use the system one (`export VERILATOR_PATH=<prefix with bin/verilator>`)
@@ -59,10 +66,12 @@ No submodules are needed: the board build doesn't use `third_party/`.
   (step 3). That installs into `$TOOLDIR/verilator`.
 - **python3** (3.7 or later).
 
-## 3. Configure two build trees
+## 3. Configure the build trees
+
+One tree per build (the 8 Dec trees were named `build_<build>_f4`):
 
 ```
-for b in build_full build_plain; do
+for b in build_plain build_full build_enforce build_enforcent; do
   mkdir -p $b && (cd $b && ../configure --xlen=32 --tooldir=$HOME/tools)
 done
 export VORTEX_HOME=$PWD
@@ -77,7 +86,7 @@ source <vivado-install>/settings64.sh      # sets XILINX_VIVADO
 - **Copy (preferred).** The owner has `vecadd.bin`, `kernel.bin.coe` and
   `vecadd.vxh`, built on the development machine
   (`playground_2626/eval/vcu118_kit/`). Put all three in
-  `<tree>/hw/syn/xilinx/vcu118/` in both trees. The Makefile uses existing
+  `<tree>/hw/syn/xilinx/vcu118/` in every tree. The Makefile uses existing
   files as they are.
 - **Build.** Install the RISC-V toolchain:
   `cd build_full && ./ci/toolchain_install.sh --llvm --riscv32 --libcrt32 --libc32`
@@ -96,13 +105,22 @@ make bd                                   # block design + validate, a few minut
 nohup make build > build.out 2>&1 &       # full tree: synth, impl, bitstream at 100 MHz (hours)
 ```
 
-The plain tree is the same, with its configuration:
+The other trees are the same, each with its configuration from the table in
+"Goal" (`B` is the plain set):
 
 ```
-nohup make build VX_CONFIGS="-DVX_CFG_NUM_CORES=2 -DVX_CFG_L2_ENABLE -DVX_CFG_L3_ENABLE" > build.out 2>&1 &
+B="-DVX_CFG_NUM_CORES=2 -DVX_CFG_L2_ENABLE -DVX_CFG_L3_ENABLE"
+nohup make build VX_CONFIGS="$B" > build.out 2>&1 &                                       # plain
+nohup make build VX_CONFIGS="$B -DVX_CFG_CHECKER_ENABLE -DVX_CFG_CHECKER_TAINT_ENABLE \
+  -DVX_CFG_CHECKER_TENANT_FROM_LAUNCH -DVX_CFG_CHECKER_ENFORCE=1" > build.out 2>&1 &       # enforce
+nohup make build VX_CONFIGS="$B -DVX_CFG_CHECKER_ENABLE \
+  -DVX_CFG_CHECKER_TENANT_FROM_LAUNCH -DVX_CFG_CHECKER_ENFORCE=1" > build.out 2>&1 &       # enforcent
 ```
 
-The two builds can run at once if the machine has the memory (budget about
+Before a long run, check the defines in `project_1/sources.txt`
+(`+define+VX_CFG_CHECKER_ENFORCE=1` where expected, and no
+`CHECKER_TAINT_ENABLE` in enforcent). Each build takes about 1h30m with
+`MAX_JOBS=4`. Two builds can run at once if the machine has the memory (budget about
 32 GB each). Use `MAX_JOBS` (default 8) to limit cores. `build.out` ends with
 `vcu118: build done`. On failure, look in
 `project_1/project_1.runs/{synth_1,impl_1}/runme.log`.
@@ -118,12 +136,16 @@ From each tree's `hw/syn/xilinx/vcu118/`:
 | `timing.rpt` | WNS at 100 MHz: Fmax ≈ 1000 / (10 − WNS) MHz |
 | `route.rpt`, `drc.rpt` | fully routed, no critical DRC |
 | `build.out` | Vivado version, run times |
-| `vcu118_vortex.bit`, `.ltx` | full build only, for the board |
+| `vcu118_vortex.bit`, `.ltx` | full and enforce, for the board |
+
+Also run `vx_paths.tcl` (`perf_analysis_prelim.md` §7) on each routed
+checkpoint for the timing inside Vortex. Record the MD5 and SHA-256 of
+every bitstream and routed checkpoint. Neither goes in git.
 
 The owner turns the reports into the paper's table: whole design and per
 component (L2, L3, sockets, checkers), as was done for the U250 in `eval/syn`.
 Note that the whole-chip numbers include the board harness (block RAM
-windows, JTAG-to-AXI, SmartConnect), which is the same in both builds. Compare
+windows, JTAG-to-AXI, SmartConnect), which is the same in every build. Compare
 the `vortex` instance's subtree, not just the top line.
 
 ## 7. Board run (optional, after the bitstream)
@@ -136,8 +158,8 @@ make board-run KERNEL=vecadd
 
 This programs the bitstream and runs `vecadd.vxh` through Vivado's hardware
 manager. It starts with `vx_selftest`, which settles the JTAG-to-AXI burst
-word order and checks every memory window. **It has never run on real
-hardware**, so treat the first session as bring-up: keep `board_vecadd.log`.
+word order and checks every memory window. The first board session (7 Dec)
+needed it; see `board_run.md`. Keep `board_vecadd.log`.
 The exit code at `0x8348` must be 0. The checker's counters aren't wired out
 in the frozen RTL, so enforcement outcomes are read from memory (`expect32`,
 `dump` in the host script).
