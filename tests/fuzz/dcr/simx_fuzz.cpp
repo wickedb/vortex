@@ -12,7 +12,9 @@
 // usage: simx_fuzz [--seed S] [--n N] [--mut MASK] [--entries E]
 //                  [--literal MASK] [--default-perms P] [--hostile F] [--csv FILE]
 //                  [--cov FILE] [--max-fail K] [--min-out FILE] [--quiet] [--no-counters]
-//                  [--via-cp]   (through the C++ command processor's per-queue rings)
+//                  [--via-cp]   (through the C++ command processor's per-queue rings,
+//                                with the CP's sticky error on a refused commit)
+//                  [--cp-sticky] (the CP rule in the model, for a mutant control)
 
 #include "model.h"
 #include "gen.h"
@@ -70,7 +72,9 @@ struct SimxImpl : Impl {
     chk = vortex::MemChecker::Create("checker", sc);
   }
   ~SimxImpl() { chk.reset(); vortex::SimPlatform::instance().finalize(); }
-  void write(const Write& w) override { if (!w.read) chk->dcr_write(w.addr, w.value, w.issuer); }
+  void write(const Write& w) override {
+    if (!w.read && !w.ack) chk->dcr_write(w.addr, w.value, w.issuer);   // acks are the CP's
+  }
   bool judge(uint32_t eid, uint64_t addr, uint32_t need, uint32_t* taint) override {
     *taint = 0;
     if (need == PERM_X) {
@@ -127,6 +131,11 @@ struct CpImpl : SimxImpl {
     };
     // --cp-issuer0 (a control): the device sees every write as queue 0's.
     h.vortex_dcr_write = [this](uint32_t a, uint32_t v, uint32_t iss) { chk->dcr_write(a, v, g_cp_issuer0 ? 0 : iss); };
+    h.vortex_setup_write = [this](uint32_t a, uint32_t v, uint32_t iss) {
+      const uint32_t i = g_cp_issuer0 ? 0 : iss;
+      chk->dcr_write(a, v, i);
+      return chk->setup_refused(i);
+    };
     h.vortex_dcr_read = [this](uint32_t a, uint32_t) -> uint32_t {
       if (a >= R_WIN_BEGIN && a < R_WIN_END) ++leaked_reads;
       return 0xDEADBEEFu;
@@ -142,6 +151,10 @@ struct CpImpl : SimxImpl {
     cp->mmio_write(0x000, 1);
   }
   void write(const Write& w) override {
+    if (w.ack) {   // the host's acknowledgement: an MMIO write, not a ring command
+      cp->mmio_write(0x100 + w.issuer * 0x40 + Q_ERROR_OFF, w.value);
+      return;
+    }
     std::array<uint8_t, 64> line{};
     line[0] = w.read ? 0x05 : 0x04;   // OP_DCR_READ / OP_DCR_WRITE
     for (int i = 0; i < 8; ++i) line[4 + i] = uint8_t(uint64_t(w.addr) >> (8 * i));
@@ -160,6 +173,8 @@ struct CpImpl : SimxImpl {
     c.window_reads = 0;
     for (uint32_t q = 0; q < vortex::CommandProcessor::NUM_QUEUES; ++q) {
       c.window_reads += cp->mmio_read(0x100 + q * 0x40 + 0x34);   // Q_DCR_BLOCKED
+      if (cp->mmio_read(0x100 + q * 0x40 + Q_ERROR_OFF) & Q_ERR_SETUP_REFUSED)
+        c.faulted_queues |= uint64_t(1) << q;
       if (cp->mmio_read(0x100 + q * 0x40 + 0x30) != 0) leaked_reads += 1000000;   // Q_LAST_DCR_RSP
     }
     if (leaked_reads || stuck) c.window_reads = UINT64_MAX - 1;   // forces a disagreement
@@ -180,9 +195,9 @@ struct ModelImpl : Impl {
 static std::string counters_str(const Counters& c) {
   char b[320];
   snprintf(b, sizeof b, "claims=%lu written=%lu reclaimed=%lu rejected=%lu aliased=%lu foreign=%lu "
-           "unaligned=%lu bumps=%lu leaves=%lu leaves_refused=%lu window_reads=%lu",
+           "unaligned=%lu bumps=%lu leaves=%lu leaves_refused=%lu window_reads=%lu faulted=0x%lx",
            c.claims, c.headers_written, c.reclaimed, c.rejected, c.aliased, c.foreign,
-           c.unaligned, c.epoch_bumps, c.leaves, c.leaves_refused, c.window_reads);
+           c.unaligned, c.epoch_bumps, c.leaves, c.leaves_refused, c.window_reads, c.faulted_queues);
   return b;
 }
 
@@ -191,7 +206,9 @@ static std::string write_str(const Write& w) {
     "BUF_COMMIT", "EPOCH", "BUF_SHARED", "REVOKE_OWNER", "BUF_JOINT", "BUF_CONFINED",
     "BUF_LEAVE", "BUF_GRANTEE"};
   char b[96];
-  if (w.addr >= 0x300 && w.addr <= 0x30C)
+  if (w.ack)
+    snprintf(b, sizeof b, "q%u ACK Q_ERROR  0x%08x", w.issuer, w.value);
+  else if (w.addr >= 0x300 && w.addr <= 0x30C)
     snprintf(b, sizeof b, "q%u %-12s 0x%08x", w.issuer, names[w.addr - 0x300], w.value);
   else
     snprintf(b, sizeof b, "q%u 0x%03x        0x%08x", w.issuer, w.addr, w.value);
@@ -203,7 +220,7 @@ struct Opts {
   uint32_t mut = 0, literal = 0, entries = 0, default_perms = PERM_ALL, max_fail = 5;
   double hostile = 0.25;
   std::string csv, cov, min_out;
-  bool quiet = false, via_cp = false;
+  bool quiet = false, via_cp = false, cp_sticky = false;
 };
 
 // Run one sequence through the reference model and `impl`; return the first
@@ -218,7 +235,7 @@ static std::string counter_diff(const Counters& a, const Counters& b) {
   std::string d;
 #define F(x) if (a.x != b.x) d += #x " ";
   F(claims) F(headers_written) F(reclaimed) F(rejected) F(aliased) F(foreign)
-  F(unaligned) F(epoch_bumps) F(leaves) F(leaves_refused) F(window_reads)
+  F(unaligned) F(epoch_bumps) F(leaves) F(leaves_refused) F(window_reads) F(faulted_queues)
 #undef F
   return d;
 }
@@ -317,6 +334,7 @@ int main(int argc, char** argv) {
     else if (a == "--quiet") o.quiet = true;
     else if (a == "--no-counters") g_no_counters = true;
     else if (a == "--via-cp") o.via_cp = true;
+    else if (a == "--cp-sticky") o.cp_sticky = true;
     else if (a == "--cp-issuer0") { o.via_cp = true; g_cp_issuer0 = true; }
     else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
   }
@@ -327,6 +345,7 @@ int main(int argc, char** argv) {
   cfg.header_entries = o.entries;
   cfg.default_perms = o.default_perms;
   cfg.literal = o.literal;
+  cfg.cp_sticky = o.via_cp || o.cp_sticky;
   GenConfig gc;
   gc.tenants = cfg.tenants;
   gc.buf_log2 = cfg.buf_log2;
@@ -339,7 +358,8 @@ int main(int argc, char** argv) {
                                  : MakeImpl([&] { return std::unique_ptr<Impl>(new SimxImpl(cfg)); });
   // For a control: SimX must agree with the unmutated model on the catching
   // sequence, so the catch is the mutant's and not a model/SimX gap.
-  MakeImpl simx = [&] { return std::unique_ptr<Impl>(new SimxImpl(cfg)); };
+  MakeImpl simx = cfg.cp_sticky ? MakeImpl([&] { return std::unique_ptr<Impl>(new CpImpl(cfg)); })
+                                 : MakeImpl([&] { return std::unique_ptr<Impl>(new SimxImpl(cfg)); });
 
   uint64_t probes = 0, writes = 0, fails = 0, first_fail = 0;
   uint64_t act_cov[ACT_COUNT] = {}, rule_cov[RULE_COUNT] = {};
@@ -398,7 +418,10 @@ int main(int argc, char** argv) {
     for (int i = 0; i < ACT_COUNT; ++i) f << "action,\"" << act_name(i) << "\"," << act_cov[i] << "\n";
   }
   if (!o.quiet) {
-    for (int i = 0; i < RULE_COUNT; ++i) if (!rule_cov[i]) printf("UNCOVERED rule: %s\n", rule_name(i));
+    for (int i = 0; i < RULE_COUNT; ++i) {
+      const bool cp_rule = i >= Q_FAULT_SET && i <= Q_ACK_IDLE;
+      if (!rule_cov[i] && (cfg.cp_sticky || !cp_rule)) printf("UNCOVERED rule: %s\n", rule_name(i));
+    }
     for (int i = 0; i < ACT_COUNT; ++i) if (!act_cov[i]) printf("UNCOVERED action: %s\n", act_name(i));
   }
   return fails ? 1 : 0;

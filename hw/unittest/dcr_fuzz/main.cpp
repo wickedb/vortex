@@ -109,7 +109,7 @@ static std::string run_seq(const Config& cfg, const std::vector<Write>& seq,
   const size_t cps[3] = {seq.size() / 3, 2 * seq.size() / 3, seq.size()};
   size_t k = 0;
   for (int cp = 0; cp < 3; ++cp) {
-    for (; k < cps[cp]; ++k) { apply(ref, seq[k]); if (!seq[k].read) dcr(seq[k]); }
+    for (; k < cps[cp]; ++k) { apply(ref, seq[k]); if (!seq[k].read && !seq[k].ack) dcr(seq[k]); }   // acks are the CP's
     char at[64]; snprintf(at, sizeof at, " (after write %zu of %zu)", k, seq.size());
     if (!drain()) { g_sig = "hang"; return std::string("installer still busy after ") + std::to_string(INSTALL_LIMIT) + " cycles" + at; }
     for (uint64_t a : addrs)
@@ -160,7 +160,8 @@ static std::string wstr(const Write& w) {
   static const char* n[] = {"BUF_BASE", "BUF_SIZE", "BUF_OWNER", "BUF_PERMS", "BUF_EPOCH", "BUF_COMMIT",
     "EPOCH", "BUF_SHARED", "REVOKE_OWNER", "BUF_JOINT", "BUF_CONFINED", "BUF_LEAVE", "BUF_GRANTEE"};
   char b[96];
-  if (w.addr >= 0x300 && w.addr <= 0x30C) snprintf(b, sizeof b, "q%u %-12s 0x%08x gap=%u", w.issuer, n[w.addr - 0x300], w.value, w.gap);
+  if (w.ack) snprintf(b, sizeof b, "q%u ACK Q_ERROR  0x%08x (CP only, not driven)", w.issuer, w.value);
+  else if (w.addr >= 0x300 && w.addr <= 0x30C) snprintf(b, sizeof b, "q%u %-12s 0x%08x gap=%u", w.issuer, n[w.addr - 0x300], w.value, w.gap);
   else snprintf(b, sizeof b, "q%u 0x%03x        0x%08x gap=%u", w.issuer, w.addr, w.value, w.gap);
   return b;
 }

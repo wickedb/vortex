@@ -24,6 +24,7 @@ struct Write {
   uint32_t addr, value, issuer;
   uint8_t  gap;          // idle cycles after this write (RTL only; 0 = back to back)
   bool     read = false; // a CMD_DCR_READ of `addr` instead (CP harness only)
+  bool     ack = false;  // the host writes `value` to queue `issuer`'s Q_ERROR (CP only)
 };
 
 // What a generated action meant to exercise: the generator half of coverage.
@@ -35,6 +36,7 @@ enum Act : int {
   H_LEAVE_OTHER, H_LEAVE_NONOWNER, H_LEAVE_LAST, H_LEAVE_UNCLAIMED,
   H_REVOKE_OWNER, H_UNUSED_OFFSET, H_ZERO_SIZE, H_UNALIGNED, H_STRADDLE,
   H_BIG_RANGE, H_COMMIT_VALUE0, H_EPOCH_WIDE, H_PAST_4G, H_WINDOW_READ, A_MINIMAL_STAGE,
+  H_SQUAT_VICTIM, A_ACK,
   ACT_COUNT
 };
 
@@ -51,6 +53,7 @@ inline const char* act_name(int a) {
     "unused window offset", "zero-size range", "unaligned range",
     "range straddling granules", "large range", "COMMIT with value 0",
     "epoch value >= 2^16", "range past 4 GB", "checker-window read (D5)", "claim/grant staging only some registers",
+    "claim of a granule squatted with a grant to the claimer", "acknowledge Q_ERROR",
   };
   static_assert(sizeof(n) / sizeof(n[0]) == ACT_COUNT, "act names");
   return n[a];
@@ -71,7 +74,9 @@ struct GenConfig {
 
 // Apply one generated access to a model.
 inline void apply(Model& m, const Write& w) {
-  if (w.read) m.read(w.addr, w.issuer); else m.write(w.addr, w.value, w.issuer);
+  if (w.ack) m.ack(w.issuer, w.value);
+  else if (w.read) m.read(w.addr, w.issuer);
+  else m.write(w.addr, w.value, w.issuer);
 }
 
 class Generator {
@@ -90,7 +95,7 @@ public:
     pick_tenants();
     auto emit = [&](const Write& w) {
       out.push_back(w);
-      if (w.read) shadow.read(w.addr, w.issuer); else shadow.write(w.addr, w.value, w.issuer);
+      apply(shadow, w);
     };
     for (uint32_t i = 0; i < n || !pend.empty(); ++i) {
       // Continue a pending (cut) action, or start a new one.
@@ -194,7 +199,9 @@ private:
       if ((kind == 0 && o == (1u << t)) ||           // sole owner
           (kind == 1 && mine && o != (1u << t)) ||   // co-owner
           (kind == 2 && o && !mine) ||               // someone else's
-          (kind == 3 && !o))                         // unclaimed
+          (kind == 3 && !o) ||                       // unclaimed
+          (kind == 4 && o && !mine && m.header(g_.win_first + gi).grant_perms &&
+           m.header(g_.win_first + gi).grantee == t))   // someone else's, granted to t
         v.push_back(gi);
     }
     return v;
@@ -232,6 +239,8 @@ private:
     if ((a == A_LEAVE || a == H_T6_DROP) && co.empty()) a = A_JOINT_CLAIM;
     if (a == H_LEAVE_LAST && sole.empty()) a = A_CLAIM;
     if (a == H_S1_CONFLICT && others.empty()) a = A_CLAIM;
+    auto squatted = find(m, t, 4);
+    if (a == H_SQUAT_VICTIM && squatted.empty()) a = A_GRANT;   // set one up for another tenant
     if ((a == A_CLAIM || a == A_JOINT_CLAIM || a == A_GRANT || a == A_CONFINED_GRANT) && !free_.empty() && coin(0.8)) {
       uint32_t gi = pick(free_);
       uint32_t n = 1;
@@ -282,6 +291,16 @@ private:
       v = stage_all(t, base, size, other(t), perms(), any_perms(), epoch_near(cur), grantee, 0, 0); commit(v, t); break;
     case H_OWNER_ANY:
       v = stage_all(t, base, size, OWNER_ANY, perms(), 0, epoch_near(cur), grantee, 0, 0); commit(v, t); break;
+    case H_SQUAT_VICTIM:   // the victim claims what it believes is free; it is
+                           // another tenant's, granted to the victim
+      aligned(&base, &size, pick(squatted), 1);
+      v = stage_all(t, base, size, t, perms(), coin(0.5) ? perms() : 0, epoch_near(cur), grantee, 0, coin(0.5));
+      commit(v, t);
+      for (int k = int(rng_() % 3); k > 0; --k) v.push_back({R_EPOCH, cur + uint32_t(k), t, 0});
+      break;
+    case A_ACK:
+      v = {{Q_ERROR_OFF, coin(0.9) ? Q_ERR_SETUP_REFUSED : uint32_t(rng_() & ~Q_ERR_SETUP_REFUSED), t, 0, false, true}};
+      break;
     case H_S1_CONFLICT:
       aligned(&base, &size, pick(others), 1);
       v = stage_all(t, base, size, t, perms(), 0, epoch_near(cur), grantee, 0, 0); commit(v, t); break;
@@ -378,6 +397,10 @@ private:
       }
       break;
     }
+    // A runtime that sees its queue's error mostly acknowledges it before its
+    // next action; the rest of the time the action runs into the held queue.
+    if (m.faulted(t) && a != A_ACK && coin(0.7))
+      v.insert(v.begin(), Write{Q_ERROR_OFF, Q_ERR_SETUP_REFUSED, t, 0, false, true});
     // Most writes back to back; some with idle cycles (RTL timing).
     for (auto& w : v) w.gap = coin(0.6) ? 0 : uint8_t(rng_() % 6);
     return v;

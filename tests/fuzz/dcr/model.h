@@ -38,6 +38,13 @@ enum : uint32_t {
   R_WIN_END      = 0x340,
 };
 
+// The command processor's per-queue error word (Q_ERROR, queue offset 0x2C).
+// A refused commit sets Q_ERR_SETUP_REFUSED on the issuing queue; until the
+// host acknowledges by writing the bit back (write one to clear), the CP
+// completes that queue's later commands without executing them.
+constexpr uint32_t Q_ERROR_OFF = 0x2C;
+constexpr uint32_t Q_ERR_SETUP_REFUSED = 1u << 0;
+
 constexpr uint32_t PERM_R = 1, PERM_W = 2, PERM_X = 4, PERM_ALL = 7;
 constexpr uint32_t OWNER_ANY  = 0xFFFFFFFFu;
 constexpr uint32_t NO_EXPIRY  = 0xFFFFFFFFu;
@@ -57,6 +64,9 @@ enum Mutation : uint32_t {
   MUT_REVOKE_OWNER    = 1u << 7,  // retired REVOKE_OWNER honoured: EPOCH bumps its tenant
   MUT_GRANTEE_ANY     = 1u << 8,  // a grant serves any non-owner (pre-v2 semantics)
   MUT_SHARED_STAGING  = 1u << 9,  // one staging set for every issuer (no D3)
+  MUT_NO_STICKY       = 1u << 10, // a refused commit raises no queue error (the claim squat)
+  MUT_STICKY_GLOBAL   = 1u << 11, // a refused commit faults every queue
+  MUT_STICKY_NO_HOLD  = 1u << 12, // the error is raised but later commands still run
 };
 
 struct Header {
@@ -94,6 +104,7 @@ struct Counters {
   uint64_t leaves_refused = 0;
   uint64_t leave_granules = 0;    // granules applied leaves rewrote (R1 mapping)
   uint64_t window_reads = 0;      // CMD_DCR_READs of the checker window (all refused, D5)
+  uint64_t faulted_queues = 0;    // queues whose Q_ERROR holds Q_ERR_SETUP_REFUSED (a mask, CP only)
   bool operator==(const Counters& o) const {
     return std::memcmp(this, &o, sizeof(*this)) == 0;
   }
@@ -110,6 +121,8 @@ enum Rule : int {
   L_NOT_ISSUER, L_UNCLAIMED, L_NOT_OWNER, L_LAST_OWNER, L_ZERO_SIZE, L_OK,
   // epoch
   E_UP, E_EQUAL, E_DOWN,
+  // the CP's sticky error on a refused commit
+  Q_FAULT_SET, Q_CMD_FAILED, Q_ACK_CLEARS, Q_ACK_IDLE,
   // misc writes
   W_REVOKE_OWNER, W_UNUSED, W_STAGE, W_WINDOW_READ,
   // judge outcomes
@@ -134,6 +147,8 @@ inline const char* rule_name(int r) {
     "leave: issuer not an owner refused", "leave: last owner refused",
     "leave: zero-size range", "leave: applied",
     "epoch: advanced", "epoch: equal ignored", "epoch: lower ignored",
+    "queue: refused commit raises the sticky error", "queue: command failed while faulted",
+    "queue: acknowledge clears the error", "queue: acknowledge with no error",
     "write: REVOKE_OWNER ignored", "write: unused offset ignored", "write: staging",
     "read: checker window refused (D5)",
     "judge: unclaimed allow", "judge: unclaimed deny", "judge: owner allow",
@@ -175,6 +190,7 @@ struct Config {
   uint32_t default_perms = PERM_ALL;
   uint32_t header_entries = 0;   // 0 = no aliasing (design point)
   uint32_t mutations = MUT_NONE;
+  bool     cp_sticky = false;    // model the CP above the checker (the sticky error)
 };
 
 class Model {
@@ -185,6 +201,16 @@ public:
     for (uint32_t i = 0; i < cfg_.tenants; ++i) revoke_owner_[i] = i;
     if (lit(LIT_G9)) for (auto& st : stage_) st.epoch = 0;
     epoch_.assign(cfg_.tenants, 0);
+  }
+
+  bool faulted(uint32_t q) const { return (cnt_.faulted_queues >> q) & 1; }
+
+  // The host acknowledges queue q's error: a write of `bits` to its Q_ERROR.
+  int ack(uint32_t q, uint32_t bits) {
+    if (!cfg_.cp_sticky || q >= cfg_.tenants) return hit(W_UNUSED);
+    if (!(bits & Q_ERR_SETUP_REFUSED) || !faulted(q)) return hit(Q_ACK_IDLE);
+    cnt_.faulted_queues &= ~(uint64_t(1) << q);
+    return hit(Q_ACK_CLEARS);
   }
 
   const Config& config() const { return cfg_; }
@@ -201,7 +227,8 @@ public:
   // A CMD_DCR_READ of the checker window from any queue: refused (D5), no
   // state change. (Reads elsewhere are outside this model.)
   int read(uint32_t addr, uint32_t issuer) {
-    (void)addr; (void)issuer;
+    (void)addr;
+    if (hold(issuer)) return hit(Q_CMD_FAILED);
     ++cnt_.window_reads;
     return hit(W_WINDOW_READ);
   }
@@ -209,6 +236,7 @@ public:
   // One DCR write from queue `issuer`. Returns the rule that decided it.
   int write(uint32_t addr, uint32_t value, uint32_t issuer) {
     if (issuer >= cfg_.tenants) return hit(W_UNUSED);   // no such queue
+    if (hold(issuer)) return hit(Q_CMD_FAILED);
     Staging& s = stage_[mut(MUT_SHARED_STAGING) ? 0 : issuer];
     switch (addr) {
     case R_BUF_BASE:     s.base = value;     return hit(W_STAGE);
@@ -220,7 +248,12 @@ public:
     case R_BUF_JOINT:    s.joint = value;    return hit(W_STAGE);
     case R_BUF_CONFINED: s.confined = value; return hit(W_STAGE);
     case R_BUF_GRANTEE:  s.grantee = value;  return hit(W_STAGE);
-    case R_BUF_COMMIT:   return commit(issuer);   // SPEC-GAP(1): any value commits
+    case R_BUF_COMMIT: {   // SPEC-GAP(1): any value commits
+      const uint64_t before = refusals();
+      const int r = commit(issuer);
+      if (refusals() != before) fault(issuer);
+      return r;
+    }
     case R_BUF_LEAVE:    return leave(value, issuer);
     case R_EPOCH:        return set_epoch(mut(MUT_REVOKE_OWNER) ? revoke_owner_[issuer] : issuer, value);
     case R_REVOKE_OWNER:
@@ -283,6 +316,17 @@ public:
 private:
   static uint32_t lowest(uint32_t m) { uint32_t i = 0; while (!(m & 1)) { m >>= 1; ++i; } return i; }
   int hit(int r) { ++cov_[r]; return r; }
+  uint64_t refusals() const { return cnt_.rejected + cnt_.aliased + cnt_.foreign; }
+  // Commands of a faulted queue complete without effect.
+  bool hold(uint32_t q) const {
+    return cfg_.cp_sticky && faulted(q) && !mut(MUT_STICKY_NO_HOLD);
+  }
+  void fault(uint32_t q) {
+    if (!cfg_.cp_sticky || mut(MUT_NO_STICKY)) return;
+    const uint64_t all = (uint64_t(1) << cfg_.tenants) - 1;
+    cnt_.faulted_queues |= mut(MUT_STICKY_GLOBAL) ? all : (uint64_t(1) << q);
+    hit(Q_FAULT_SET);
+  }
   bool mut(uint32_t m) const { return (cfg_.mutations & m) != 0; }
   bool lit(uint32_t m) const { return (cfg_.literal & m) != 0; }
 

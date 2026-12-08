@@ -202,6 +202,66 @@ int main() {
     claim(29 * GR, 3 * GR, 0, RW, 0, NO_EXPIRY);
     expect(!access(29 * GR, true, 1) && !access(31 * GR, true, 1), "ops: commit all or nothing");
   }
+  {
+    // The CP's sticky error on a refused commit (the claim squat).
+    Config sc; sc.cp_sticky = true;
+    Model q(sc);
+    M = &q;
+    const uint32_t RW = PERM_R | PERM_W;
+    const uint64_t G = 40 * GR, G2 = 41 * GR, G3 = 42 * GR;
+    claim(G, GR, 1, RW, RW, NO_EXPIRY, -1, 0);   // M squats: its own, granted RW to H
+    claim(G, GR, 0, RW, 0, NO_EXPIRY);           // H's claim: refused (S1)
+    expect(q.faulted(0) && !q.faulted(1), "sticky: refused claim faults the issuer's queue only");
+    expect(!access(G, true, 0), "sticky: H could still write the squatted granule (the hold must stop its upload)");
+    claim(G2, GR, 0, RW, 0, NO_EXPIRY);
+    expect(q.header(G2 >> 20).owners == 0, "sticky: a held queue's later commit does not install");
+    dcr(R_EPOCH, 5, 0);
+    expect(q.epoch(0) == 0, "sticky: a held queue's epoch write does not apply");
+    const uint64_t wr = q.counters().window_reads;
+    q.read(0x300, 0);
+    expect(q.counters().window_reads == wr, "sticky: a held queue's window read is failed, not counted");
+    claim(G3, GR, 1, RW, 0, NO_EXPIRY);
+    expect(q.header(G3 >> 20).owners == 2, "sticky: another tenant's queue runs on");
+    q.ack(0, 0x2);
+    expect(q.faulted(0), "sticky: acknowledging another bit does not clear");
+    q.ack(0, Q_ERR_SETUP_REFUSED);
+    expect(!q.faulted(0), "sticky: acknowledging clears");
+    q.ack(0, Q_ERR_SETUP_REFUSED);
+    expect(!q.faulted(0), "sticky: acknowledging with no error is harmless");
+    commit(0);   // the held writes staged nothing: this re-commits the refused claim of G
+    expect(q.faulted(0) && q.header(G2 >> 20).owners == 0,
+           "sticky: staging is as before the hold, so a bare re-commit is refused again");
+    q.ack(0, Q_ERR_SETUP_REFUSED);
+    claim(G2, GR, 0, RW, 0, NO_EXPIRY);
+    expect(q.header(G2 >> 20).owners == 1 && !q.faulted(0), "sticky: after the acknowledgement the queue runs");
+    claim(G2, GR, 1, RW, 0, NO_EXPIRY, 0);       // D2: foreign owner
+    expect(q.faulted(0), "sticky: a D2 refusal faults");
+    q.ack(0, Q_ERR_SETUP_REFUSED);
+    claim(43 * GR, GR, 0, RW, RW, NO_EXPIRY, -1, 1, 0x2);   // grant with joint
+    expect(q.faulted(0), "sticky: a grant-rule refusal faults");
+    q.ack(0, Q_ERR_SETUP_REFUSED);
+    leave(G2, GR, 0);                              // last owner: refused, but a leave
+    dcr(R_EPOCH, 0, 0);                            // ignored epoch write
+    stage(44 * GR, 0, 0, RW, 0, NO_EXPIRY, 0); commit(0);   // zero-size no-op
+    expect(!q.faulted(0), "sticky: refused leave, ignored epoch and zero-size commit do not fault");
+
+    Config nc = sc; nc.mutations = MUT_NO_STICKY;
+    Model n(nc); M = &n;
+    claim(G, GR, 1, RW, RW, NO_EXPIRY, -1, 0);
+    claim(G, GR, 0, RW, 0, NO_EXPIRY);
+    expect(!n.faulted(0), "mutant: no sticky error (the squat goes unnoticed)");
+    Config gc2 = sc; gc2.mutations = MUT_STICKY_GLOBAL;
+    Model g(gc2); M = &g;
+    claim(G, GR, 1, RW, RW, NO_EXPIRY, -1, 0);
+    claim(G, GR, 0, RW, 0, NO_EXPIRY);
+    expect(g.faulted(1), "mutant: a refusal faults every queue");
+    Config hc = sc; hc.mutations = MUT_STICKY_NO_HOLD;
+    Model h(hc); M = &h;
+    claim(G, GR, 1, RW, RW, NO_EXPIRY, -1, 0);
+    claim(G, GR, 0, RW, 0, NO_EXPIRY);
+    claim(G2, GR, 0, RW, 0, NO_EXPIRY);
+    expect(h.faulted(0) && h.header(G2 >> 20).owners == 1, "mutant: error raised but the queue not held");
+  }
   printf("skipped TB cases (datapath, no model analogue): 11 IO bypass, 13/14 verdict hold, "
          "counter identities, T12 stack slices\n");
   if (errors) { printf("%d/%d checks FAILED\n", errors, checks); return 1; }

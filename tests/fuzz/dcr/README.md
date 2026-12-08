@@ -7,11 +7,11 @@ confine, leave) against a reference model written from
 | File | What |
 |---|---|
 | `model.h` | Reference model: per-issuer staging, header store, per-owner epochs, `judge`, counters, rule coverage; mutations (controls), spec-literal gap switches (`Literal`), known-RTL-deviation switches (`RtlCompat`) |
-| `gen.h` | Seeded generator: interleaved multi-issuer sequences, biased to valid deep states, ~25% hostile actions (37 action kinds) |
-| `model_test.cpp` | The model against the setup/judge cases of `hw/unittest/mem_checker` (50 checks) |
+| `gen.h` | Seeded generator: interleaved multi-issuer sequences, biased to valid deep states, ~25% hostile actions (39 action kinds) |
+| `model_test.cpp` | The model against the setup/judge cases of `hw/unittest/mem_checker` (67 checks) |
 | `simx_fuzz.cpp` | Harness 1: model vs SimX `MemChecker`, directly or (`--via-cp`) through the C++ command processor's per-queue rings; ddmin minimisation |
 | `../../../hw/unittest/dcr_fuzz/` | Harness 2: model vs the RTL checker (Verilator, the mem_checker TB's top); `ENTRIES`, `DEFAULT_PERMS` select the build |
-| `run_mutants.sh` | Mutation controls: 10 mutants x 20 seeds, all checks and verdicts only |
+| `run_mutants.sh` | Mutation controls: 13 mutants x 20 seeds, all checks and verdicts only |
 | `run_all.sh` | Every run behind the report |
 | `repro_selfalias.cpp` | Reproducer for F1 (fixed on this branch) |
 
@@ -55,6 +55,45 @@ harness's `--entries` must match the build's `ENTRIES`.
 | R3 | RTL | epochs and grant epochs kept mod 2^16 | open; `--rtl-compat 0x8` |
 | R4 | RTL | a range's end computed mod 2^32: ranges past 4 GB wrap to low granules | open; `--rtl-compat 0x10` |
 | R5 | RTL | two leave refusals in one cycle count once in `leaves_refused` | open; `--rtl-compat 0x20` |
+
+## The CP's sticky error on a refused commit (added 8 Dec)
+
+The formal model (`playground_2626/formal/model.py`) found that a refused
+claim is silent: a co-tenant can claim the range a victim is about to use, as
+its own with an unconfined read-write grant to the victim. The victim's claim
+is refused unnoticed, its upload lands under the grant, and the squatter
+downloads it. Part of the fix (with the claim outcome) is a sticky queue
+error, as CUDA's sticky errors and Vulkan's device-lost status:
+
+- A commit the checker refuses (D2, S1, T6, alias, grant rules: anything that
+  counts in `foreign`, `rejected` or `aliased`) sets `Q_ERR_SETUP_REFUSED`
+  (bit 0) in the issuing queue's `Q_ERROR` (queue offset 0x2C).
+- While it is set, the CP completes that queue's later commands without
+  executing them: no DCR write, window read, transfer or launch takes effect.
+  Other queues are unaffected.
+- The host acknowledges by writing the bit back to `Q_ERROR` (write one to
+  clear). Staging is as it was before the refusal: the held writes staged
+  nothing, so the runtime restages before it commits again.
+- A refused leave, an ignored epoch write and a zero-size commit do not fault.
+- The bit tells the issuer only that its own commit was refused (in the
+  squat, that someone else holds the granule): accepted.
+
+In the fuzzer the rule is part of the model when it runs above the CP:
+`--via-cp` (model vs SimX through its CP) and `--cp-sticky` (model vs a
+mutated model). The generator acknowledges a faulted queue before 70% of its
+next actions and otherwise runs into the hold; it also generates the squat
+(`claim of a granule squatted with a grant to the claimer`). Checker-level
+runs (SimX direct, the RTL harness) are unchanged: acknowledgements are the
+CP's and are not driven there. Controls: mutants 0x400 (no error: the squat),
+0x800 (every queue faults), 0x1000 (error raised, queue not held), in
+`run_mutants.sh` with `--cp-sticky`.
+
+SimX's CP implements the rule (`sim/common/cmd_processor.cpp`), and
+`--via-cp` agrees with the model. The RTL harness drives the checker, not the
+CP: the RTL CP's hold is covered by the `cp_engine`, `cp_dcr_proxy` and
+`cp_axil_regfile` unit tests and by `tests/regression/squat` on xrtsim.
+Adding two actions changed every seed's sequence: the totals in
+`dcrfuzz_report.md` are for the generator before 8 Dec.
 
 ## Spec gaps and how they were settled
 
