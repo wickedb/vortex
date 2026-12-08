@@ -15,6 +15,9 @@ checksums are in `board_run.md` and `../synth/README.md`.
 | `confine_enforce_trusting/` | §10 | enforce | `--trusting`: the grant does not taint |
 | `confine_control/` | §10 | full | the main `confine.vxh` |
 | `jtag_chain/` | §2 | | the JTAG chain check made before the first run |
+| `squat_prefix_enforce/` | §11 | enforce | `squat.vxh --old`: M squats H's granule; the refusal of H's claim is silent |
+| `squat_prefix_enforce_nosquat/` | §11 | enforce | `--old --no-squat`: the baseline |
+| `squat_prefix_control/` | §11 | full | `squat.vxh --old` |
 
 Each run folder holds the files that ran: the kernel image (`*.bin`), the
 host script (`*.vxh`), `vx_host.tcl` and the checker script. It also holds
@@ -24,11 +27,25 @@ memory dumps (`tt_*.bin`, `cf_*.bin`) and the verdict (`check.out`). The
 files that ran match the MD5 sums in `board_run.md`. `vecadd/MD5SUMS` is
 the board bundle's own list.
 
+The runs above used the bitstreams of `rtl-freeze-2026-12-04` (full, 4
+Dec; enforce, 7 Dec). The `squat_prefix_*` folders record the squat on
+those bitstreams, before the setup-path fix. Each one holds a `testbench/`
+folder with the run of the same script on the pre-fix Verilator
+testbench (`tb.out` and its dumps). The board dumps are byte-identical to
+them:
+
+| Folder | `check_squat.py --expect` | Result |
+|---|---|---|
+| `squat_prefix_enforce/` | `leak` | PASSED: H ran; M read 64/64 of H's marks |
+| `squat_prefix_enforce_nosquat/` | `denied` | PASSED: H ran; M read 64/64 poison |
+| `squat_prefix_control/` | `leak` | PASSED: M read 64/64 of H's marks |
+
 Re-check a verdict from the dumps:
 
 ```
 cd twotenant_enforce && python3 check_twotenant.py --expect enforce
 cd confine_enforce_noclean && python3 check_confine.py --expect enforce --no-clean
+cd squat_prefix_enforce && python3 check_squat.py --expect leak
 ```
 
 Provenance notes:
