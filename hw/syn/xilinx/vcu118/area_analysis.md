@@ -2,7 +2,8 @@
 
 Where does the checker's extra area go? This breaks the area difference
 between the plain, full and enforce VCU118 builds down by hardware component
-and by mechanism. All numbers are from the post-route hierarchical utilization
+and by mechanism. A fourth build, enforce without taint, measures what
+confinement by taint costs on its own. All numbers are from the post-route hierarchical utilization
 reports. Timing is covered in `perf_analysis_prelim.md`, and the totals are
 also in `vcu118_bringup_machine.md`.
 
@@ -26,6 +27,12 @@ also in `vcu118_bringup_machine.md`.
   sockets. Taint itself is cheap. What it costs is the wider memory
   attributes it rides on, which show up as flip-flops in every queue and
   crossbar of the hierarchy.
+- **Taint, measured: +938 LUTs (+0.9%), +1,043 FFs (+0.8%), +144 LUTRAM,
+  no block RAM** (enforce − notaint, section 7). That is 9% of the
+  enforce build's overhead. It sits where the 8-bit taint field travels:
+  the L1s and their memory arbiters (+453 LUTs) and the L2 (+504 LUTs),
+  which checks that writes are covered and computes the contributor masks.
+  Without taint, the checker with enforcement adds +9,311 LUTs (+8.9%).
 - **Enforce − full: +3,572 LUTs (+3.2%), +345 FFs, no memory.** About 94% of
   it (+3,368 LUTs) is in the L2, where a denied read must return a poison
   word on two 512-bit response paths in each of the 4 banks. L3 enforcement
@@ -37,9 +44,10 @@ per-launch tenants adds 6.4% LUTs and 4.3% flip-flops to Vortex, and 32
 RAMB36 plus 32 RAMB18 of block RAM for the policy-header stores and the
 line labels in L2 and L3. Enforcement (poisoning denied reads, dropping
 denied writes) adds another 3.2% LUTs, almost all of it in the L2 read
-path."*
+path. Confinement by taint accounts for 0.9% LUTs and 0.8% flip-flops of
+this, and no block RAM."*
 
-Section 7 lists what limits these numbers. Most important: each build was
+All percentages are of plain Vortex. Section 8 lists what limits these numbers. Most important: each build was
 implemented once, and logic attributed to a hierarchy can move across a
 boundary between builds.
 
@@ -54,12 +62,15 @@ the base configuration of 2 cores, L2 + L3, F disabled.
 | plain | none |
 | full | `CHECKER_ENABLE`, `CHECKER_TAINT_ENABLE`, `CHECKER_TENANT_FROM_LAUNCH` |
 | enforce | full + `CHECKER_ENFORCE=1` |
+| notaint | `CHECKER_ENABLE`, `CHECKER_TENANT_FROM_LAUNCH`, `CHECKER_ENFORCE=1`: enforce without `CHECKER_TAINT_ENABLE` |
 
 The plain → full step turns on the checker, taint and per-launch tenants
-together. There is no checker-only build. Section 5 separates them by
-mechanism, not by measurement.
+together, and section 5 separates them by mechanism. The notaint build
+removes taint alone from enforce, so enforce − notaint measures taint
+(section 7). It was implemented on 8 Dec 2026 with the same inputs as
+enforce, and meets timing (WNS +0.479 ns). It was not run on the board.
 
-Source: `utilization_impl.rpt` in each `build_{plain,full,enforce}/hw/syn/xilinx/vcu118/`
+Source: `utilization_impl.rpt` in each `build_{plain,full,enforce,notaint}/hw/syn/xilinx/vcu118/`
 (`report_utilization -hierarchical`, post-route). Hierarchy rows were
 summed per component. The components in section 4 add up to the IP total
 within 1 LUT, and exactly for FFs, LUTRAM and block RAM.
@@ -74,9 +85,15 @@ These are the figures to quote as Vortex.
 | Vortex, plain | 104,565 | 13,544 | 135,031 | 824 | 106 | 32 |
 | Vortex, full | 111,242 | 13,956 | 140,798 | 856 | 138 | 32 |
 | Vortex, enforce | 114,814 | 13,956 | 141,143 | 856 | 138 | 32 |
+| Vortex, notaint | 113,876 | 13,812 | 140,100 | 856 | 138 | 32 |
 | Δ full − plain | +6,677 (+6.4%) | +412 (+3.0%) | +5,767 (+4.3%) | +32 (+3.9%) | +32 (+30%) | 0 |
 | Δ enforce − plain | +10,249 (+9.8%) | +412 (+3.0%) | +6,112 (+4.5%) | +32 (+3.9%) | +32 (+30%) | 0 |
 | Δ enforce − full | +3,572 (+3.2%) | 0 | +345 (+0.2%) | 0 | 0 | 0 |
+| Δ notaint − plain | +9,311 (+8.9%) | +268 (+2.0%) | +5,069 (+3.8%) | +32 (+3.9%) | +32 (+30%) | 0 |
+| Δ enforce − notaint (taint) | +938 (+0.9%) | +144 (+1.1%) | +1,043 (+0.8%) | 0 | 0 | 0 |
+
+Percentages are of plain Vortex, including the last row. As a share of the
+notaint build, taint is 0.8% of the LUTs.
 
 The board's **Vortex IP** (`vx_vcu118_core`) adds the harness control block
 (`vx_vcu118_ctrl`): 190 LUTs and 399 FFs in plain, 366 LUTs and 415 FFs
@@ -86,7 +103,7 @@ optimized away. That +176 LUTs is harness, not Vortex.
 
 | | LUTs | FFs |
 |---|---|---|
-| Vortex IP, plain / full / enforce | 104,754 / 111,608 / 115,179 | 135,432 / 141,215 / 141,562 |
+| Vortex IP, plain / full / enforce / notaint | 104,754 / 111,608 / 115,179 / 114,241 | 135,432 / 141,215 / 141,562 / 140,519 |
 | Δ full − plain | +6,854 (+6.5%) | +5,783 (+4.3%) |
 | Δ enforce − plain | +10,425 (+10.0%) | +6,130 (+4.5%) |
 
@@ -217,8 +234,9 @@ wider:
 | L1 D-caches, I-caches, memory arbiters | +445 |
 | L2 and L3 bank pipelines (request and response staging) | about +980 |
 
-This is the largest single source of FFs outside the checker units, and
-the main way taint costs area. The per-core taint *register* is small (5.4).
+This is the largest single source of FFs outside the checker units. The
+taint field is the part that taint adds, and section 7 measures it. The
+per-core taint *register* is small (5.4).
 
 ### 5.4 Per-core tenant and taint: +37 LUTs, +94 FFs
 
@@ -261,7 +279,56 @@ per bank.
 FFs are almost unchanged and there is no new memory: enforcement is
 datapath muxing on top of the full build's verdicts.
 
-## 7. Caveats
+## 7. Enforce − notaint: the cost of taint
+
+Taint (`CHECKER_TAINT_ENABLE`) adds three things to the checker with
+enforcement:
+
+- the **8-bit taint field** in every request's attributes
+  (`mem_bus_attr_t`, `VX_gpu_pkg.sv`), stamped at the socket and parked
+  with each request in every queue and MSHR of the hierarchy;
+- in each labeled cache bank, the **coverage check** on writes
+  (`chk_covers`) and, at the edge, the **contributor mask**
+  (`chk_contrib`) in place of the label on hit and forwarded-fill
+  responses (`VX_cache_bank.sv`);
+- per core, the **taint register** and the kernel stamp that decides when
+  it is inherited (`VX_socket.sv`).
+
+The response attribute keeps its width (34 bits) either way: without
+taint it carries the label, with taint the mask in its low 8 bits.
+
+| Component | LUTs | LUTRAM | FFs |
+|---|---|---|---|
+| **L2** (edge) | +504 | +32 | +647 |
+|   4 banks | +364 | +32 | +294 |
+|   crossbars, response queues, bypass | +140 | 0 | +353 |
+| **Sockets** (2) | +453 | +112 | +445 |
+|   socket glue: taint register, kernel stamp | +4 | 0 | +34 |
+|   cores | +32 | 0 | +11 |
+|   L1 D-caches | +267 | +80 | +294 |
+|   L1 I-caches | +33 | +32 | +47 |
+|   L1 memory arbiters | +117 | 0 | +59 |
+| L3 | −19 | 0 | −54 |
+| Checker units | −3 | 0 | +2 |
+| KMU, AXI adapter, top-level glue | +6 | 0 | +4 |
+| Residual | −3 | 0 | −1 |
+| **Total** | **+938** | **+144** | **+1,043** |
+
+Taint costs about 1% of Vortex in LUTs and FFs, and no block RAM. Almost
+all of it is in the request path above the checkers: the L1s, which queue
+the wider requests, and the L2, which queues them, checks coverage and
+computes the masks. The taint register itself is 4 LUTs and 34 FFs. The
+L3 also checks coverage on writes, but its change is within noise, as
+are the checkers' and the KMU's. The total is the measured figure. As
+with the other deltas, the split between the L2 and the L1s is
+approximate.
+
+This was measured with enforcement on. There is no full build without
+taint (enforcement off). Taint's logic does not depend on
+`CHECKER_ENFORCE`, so the figure should carry over, within run-to-run
+noise.
+
+## 8. Caveats
 
 - **One implementation per build.** Vivado's placement and optimization
   vary between runs. Differences of a few hundred LUTs in any one
@@ -273,11 +340,9 @@ datapath muxing on top of the full build's verdicts.
   belongs to a neighbor. This is visible in L3 versus the AXI adapter
   (section 4) and inside the L2 banks under enforce (section 6). Totals and
   block RAM are reliable. Small component rows are approximate.
-- **Taint is not measured separately.** The plain → full step adds the
-  checker, taint and per-launch tenants together. Section 5 attributes
-  by mechanism from the RTL. A checker-only build would measure taint's
-  share directly, mainly the 8-bit taint field on requests and the
-  contributor masks.
+- **Taint is measured with enforcement only.** Section 7 measures it as
+  enforce − notaint. Per-launch tenants are still not measured apart from
+  the checker. Section 5 attributes them by mechanism from the RTL.
 - **FPGA area, not silicon.** LUTs, FFs and block RAM on an UltraScale+
   part. They do not translate directly to ASIC gate counts. The Yosys
   flow (`ci/asic_gate.py`) is the place for that.
