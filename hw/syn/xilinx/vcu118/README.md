@@ -80,6 +80,15 @@ is no FPU IP in this flow.
 
 ## Status
 
+- **RTL `rtl-freeze-2026-12-08`** (the setup-path fix). The board
+  bitstreams are the full and enforce builds at that tag: `vcu118_vortex.bit`
+  MD5 `0dfaa6ed818d6ef9d511d94354f8f71c` (full, the control) and
+  `93410060f1b811194cccc6e223144c3b` (enforce), `vcu118_vortex.ltx` MD5
+  `f92b6645262a80a21b10c66a29c06008`. Plain and enforcent (enforce without
+  taint) were built for area and timing only. All four meet timing at
+  100 MHz (`vcu118_bringup_machine.md`). The bitstreams of
+  `rtl-freeze-2026-12-04` (full `212f40a5…`, enforce `042ab76b…`) lack the
+  setup-outcome registers; they were used for the runs before the fix.
 - Lint clean; `hello` and hostless `vecadd` pass in the testbench through
   the bridge (exit 0, no DECERR).
 - Block design validates on `xilinx.com:vcu118:part0:2.3`.
@@ -92,6 +101,12 @@ is no FPU IP in this flow.
   confined grant (`host/vxh_confine.py`, `-L` mode, with `--no-clean` and
   `--trusting` variants) pass on the enforce bitstream, and the control
   bitstream leaks as expected.
+- **Squatting on the board** (`board_run.md` §11): before the fix a
+  co-tenant's claim captures the victim's data on the enforce bitstream;
+  at the fix tag the victim's claim is reported refused and the host holds
+  it (`commit` op, `host/vxh_squat.py`, `host/check_squat.py`). Every
+  board run of §§5, 9–11 was repeated on the new bitstreams and matches the
+  testbench byte for byte.
 - The COE preload of the CODE window is set in the block design but not
   confirmed on hardware: the board run reloads the kernel over JTAG
   (`load`), the primary path.
