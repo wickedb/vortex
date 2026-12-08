@@ -1,4 +1,4 @@
-// confine — SimX proof of concept for confinement by taint
+// confine — confinement by taint, on SimX and RTL
 // (docs/proposals/kernel_identity_oct16.md, hospital walk-through).
 //
 // Setup over the checker's DCR path:
@@ -14,9 +14,12 @@
 //   1 EXPORT_EARLY  M copies out into its own buffer: H still co-owns it.
 //   -- H leaves the output's owner set (the release) --
 //   2 EXPORT_LATE   the same copy, now that out belongs to M alone.
-// Expected with VX_CHECKER_TAINT=1: the training output lands, both
-// laundering writes and the early export are refused, the late export lands.
-// Expected without it (the control): the laundering lands and the test fails.
+// Expected with taint: the training output lands, both laundering writes and
+// the early export are refused, the late export lands. Expected without it
+// (the control): the laundering lands and the test fails. Taint is a run-time
+// switch on SimX (VX_CHECKER_TAINT=1) and a build option in RTL
+// (blackbox --checker-taint, which needs a labeled L2 or L3). The host cannot
+// tell which, so it always expects the refusals: a control shows as FAILED.
 //
 // The export after the release runs on a clean boundary (T8): M's kernels
 // otherwise inherit the taint {H} of the training phase. -N leaves it out,
