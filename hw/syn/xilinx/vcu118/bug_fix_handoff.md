@@ -12,7 +12,7 @@ It says what has to be redone once the RTL is reopened, in what order, and
 which files to update. Read `SYNTH_HANDOFF.md` for the flow itself; nothing
 in it changes except the revision and the list of builds.
 
-## Status: built and revalidated; wait for the tag
+## Status: tagged `rtl-freeze-2026-12-08`; start the rebuilds
 
 The fix is built on vortex branch `setup-fix` (from `sec-mem-checker` @
 `7bca44232`), in these commits:
@@ -32,9 +32,9 @@ The fix is built on vortex branch `setup-fix` (from `sec-mem-checker` @
 | `3220c5067` | SimX checker README |
 
 Revalidation on the development machine is in "Validation done" at the end.
-**Don't start the rebuilds until the owner pushes the tag** (suggested
-`rtl-freeze-2026-12-08`, on the head of `setup-fix` once this file is
-committed) and puts its name on this line. Board §B0 can run before.
+**The tag is `rtl-freeze-2026-12-08`** (annotated, on `4ece03874`, pushed
+with the branch on 8 Dec). Check it out for every build below; later commits
+on `setup-fix` change no RTL.
 
 ## What changes and why
 
@@ -89,7 +89,7 @@ yourself.**
 
 ### A1. Trees
 
-Check out the tag and configure four trees from it (`SYNTH_HANDOFF.md` §3).
+Check out `rtl-freeze-2026-12-08` and configure four trees from it (`SYNTH_HANDOFF.md` §3).
 Use fresh tree names, so the 4 Dec trees stay as they are for comparison:
 
 | Tree | `VX_CONFIGS` | Why |
