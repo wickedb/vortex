@@ -1,0 +1,55 @@
+#-----------------------------------------------------------
+# Vivado Lab Edition v2024.2 (64-bit)
+# SW Build 5239630 on Sat Nov 09 00:47:30 MST 2024
+# 
+# 
+# Start of session at: Mon Dec  7 17:42:17 2026
+# Process ID         : 3676345
+# Current directory  : /home/shyer/vcu118_board_bundle/checks
+# Command line       : vivado_lab -mode batch -nojournal -log chain.log -source chain.tcl
+# Log file           : /home/shyer/vcu118_board_bundle/checks/chain.log
+# Journal file       : 
+# Running On         : server1-incoresemi
+# Platform           : unknown
+# Operating System   : unknown
+# Processor Detail   : 12th Gen Intel(R) Core(TM) i7-12700
+# CPU Frequency      : 800.000 MHz
+# CPU Physical cores : 12
+# CPU Logical cores  : 20
+# Host memory        : 66882 MB
+# Swap memory        : 68719 MB
+# Total Virtual      : 135602 MB
+# Available Virtual  : 113498 MB
+#-----------------------------------------------------------
+source chain.tcl
+# open_hw_manager
+# connect_hw_server
+INFO: [Labtools 27-2285] Connecting to hw_server url TCP:localhost:3121
+INFO: [Labtools 27-2222] Launching hw_server...
+INFO: [Labtools 27-2221] Launch Output:
+
+****** Xilinx hw_server v2024.2
+  **** Build date : Oct 29 2024 at 10:16:47
+    ** Copyright 1986-2022 Xilinx, Inc. All Rights Reserved.
+
+
+INFO: [Labtools 27-3415] Connecting to cs_server url TCP:localhost:0
+INFO: [Labtools 27-3417] Launching cs_server...
+INFO: [Labtools 27-2221] Launch Output:
+
+
+******** Xilinx cs_server v2024.2.0
+  ****** Build date   : Oct 30 2024-23:49:07
+    **** Build number : 2024.2.1730312347
+      ** Copyright 2017-2022 Xilinx, Inc. All Rights Reserved.
+      ** Copyright 2022-2026 Advanced Micro Devices, Inc. All Rights Reserved.
+
+
+
+# puts "TARGETS: [get_hw_targets]"
+TARGETS: localhost:3121/xilinx_tcf/Digilent/210308B3AEDB
+# open_hw_target
+INFO: [Labtoolstcl 44-466] Opening hw_target localhost:3121/xilinx_tcf/Digilent/210308B3AEDB
+# foreach d [get_hw_devices] { puts "DEVICE: $d part=[get_property PART $d] done=[get_property REGISTER.CONFIG_STATUS.BIT14_DONE_PIN $d]" }
+ERROR: [Labtoolstcl 44-56] hw_device [xcvu9p_0] does not have a [REGISTER.CONFIG_STATUS.BIT14_DONE_PIN] property
+INFO: [Common 17-206] Exiting vivado_lab at Mon Dec  7 17:42:22 2026...
