@@ -72,7 +72,8 @@ The board flow also adds `-DSYNTHESIS -DVIVADO -DVX_CFG_EXT_F_DISABLE`. There
 is no FPU IP in this flow, and the kernel is integer only.
 
 Resolved parameters (`ci/gen_config.py` over `VX_config.toml` with these
-flags):
+flags; the cache bank counts are derived in the RTL from the number of
+requesters, which `gen_config.py` cannot evaluate and prints as 1):
 
 | Parameter | Value |
 |---|---|
@@ -81,8 +82,8 @@ flags):
 | Warps × threads per core | 4 × 4 |
 | Issue width | 1 |
 | I-cache / D-cache per core | 16 KB, 4-way |
-| L2 | 1 MB, 8-way, 1 bank, 128 B lines |
-| L3 | 2 MB, 8-way, 1 bank, 128 B lines |
+| L2 | 1 MB, 8-way, 4 banks, 128 B lines |
+| L3 | 2 MB, 8-way, 2 banks, 128 B lines |
 | Memory block | 64 B; platform memory 2 banks × 64 B |
 | Checker | enabled; taint enabled; tenants from launch; 8 tenants; `CHECKER_BUF_LOG2=20`; `CHECKER_DEFAULT_PERMS=7` |
 
