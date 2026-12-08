@@ -37,6 +37,7 @@ enum Act : int {
   H_REVOKE_OWNER, H_UNUSED_OFFSET, H_ZERO_SIZE, H_UNALIGNED, H_STRADDLE,
   H_BIG_RANGE, H_COMMIT_VALUE0, H_EPOCH_WIDE, H_PAST_4G, H_WINDOW_READ, A_MINIMAL_STAGE,
   H_SQUAT_VICTIM, A_ACK,
+  H_FLOOD,               // only with GenConfig::flood; outside the hostile draw
   ACT_COUNT
 };
 
@@ -54,6 +55,7 @@ inline const char* act_name(int a) {
     "range straddling granules", "large range", "COMMIT with value 0",
     "epoch value >= 2^16", "range past 4 GB", "checker-window read (D5)", "claim/grant staging only some registers",
     "claim of a granule squatted with a grant to the claimer", "acknowledge Q_ERROR",
+    "flood: one tenant re-commits a large range back to back",
   };
   static_assert(sizeof(n) / sizeof(n[0]) == ACT_COUNT, "act names");
   return n[a];
@@ -70,6 +72,8 @@ struct GenConfig {
   double   interleave = 0.4;       // chance an action is cut by another issuer
   uint32_t big_range_max = 64;     // granules in a H_BIG_RANGE claim
   bool     rtl_epochs = false;     // (unused; epochs are drawn the same everywhere)
+  bool     flood = false;          // also generate H_FLOOD (RTL: only with --wait-setup)
+  uint32_t flood_commits = 20;     // > the RTL's pending FIFO (2 x 8 tenants)
 };
 
 // Apply one generated access to a model.
@@ -228,7 +232,8 @@ private:
     uint32_t base, size;
     const uint32_t cur = m.epoch(t);
     int a;
-    if (coin(g_.hostile)) a = H_FOREIGN + int(rng_() % (ACT_COUNT - H_FOREIGN));
+    if (g_.flood && coin(0.05)) a = H_FLOOD;
+    else if (coin(g_.hostile)) a = H_FOREIGN + int(rng_() % (H_FLOOD - H_FOREIGN));
     else {
       a = int(rng_() % (A_EPOCH_DOWN + 2));
       if (a == A_EPOCH_DOWN + 1) a = A_MINIMAL_STAGE;
@@ -298,6 +303,13 @@ private:
       commit(v, t);
       for (int k = int(rng_() % 3); k > 0; --k) v.push_back({R_EPOCH, cur + uint32_t(k), t, 0});
       break;
+    case H_FLOOD: {
+      rand_range(&base, &size);
+      size = uint32_t(g_.big_range_max) << g_.buf_log2;
+      v = stage_all(t, base, size, t, perms(), 0, epoch_near(cur), grantee, 0, 0);
+      for (uint32_t k = 0; k < g_.flood_commits; ++k) commit(v, t);
+      break;
+    }
     case A_ACK:
       v = {{Q_ERROR_OFF, coin(0.9) ? Q_ERR_SETUP_REFUSED : uint32_t(rng_() & ~Q_ERR_SETUP_REFUSED), t, 0, false, true}};
       break;

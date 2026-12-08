@@ -15,6 +15,7 @@
 //                  [--via-cp]   (through the C++ command processor's per-queue rings,
 //                                with the CP's sticky error on a refused commit)
 //                  [--cp-sticky] (the CP rule in the model, for a mutant control)
+//                  [--flood]    (also one tenant re-committing back to back)
 
 #include "model.h"
 #include "gen.h"
@@ -62,7 +63,8 @@ struct Impl {
 
 struct SimxImpl : Impl {
   std::shared_ptr<vortex::MemChecker> chk;
-  explicit SimxImpl(const Config& c) {
+  uint32_t tenants;
+  explicit SimxImpl(const Config& c) : tenants(c.tenants) {
     vortex::MemChecker::Config sc;
     sc.buffer_log2 = c.buf_log2;
     sc.header_entries = c.header_entries;
@@ -99,6 +101,10 @@ struct SimxImpl : Impl {
     c.unaligned = p.claims_unaligned; c.epoch_bumps = p.epoch_bumps; c.leaves = p.leaves;
     c.leaves_refused = p.leaves_refused;
     c.window_reads = UINT64_MAX;   // not observable here: taken from the model
+    for (uint32_t i = 0; i < tenants; ++i) {
+      c.setup_seq |= uint64_t(chk->setup_seq(i) & 3) << (2 * i);
+      c.setup_refused |= uint64_t(chk->setup_refused(i)) << i;
+    }
     return c;
   }
 };
@@ -193,11 +199,13 @@ struct ModelImpl : Impl {
 };
 
 static std::string counters_str(const Counters& c) {
-  char b[320];
+  char b[384];
   snprintf(b, sizeof b, "claims=%lu written=%lu reclaimed=%lu rejected=%lu aliased=%lu foreign=%lu "
-           "unaligned=%lu bumps=%lu leaves=%lu leaves_refused=%lu window_reads=%lu faulted=0x%lx",
+           "unaligned=%lu bumps=%lu leaves=%lu leaves_refused=%lu window_reads=%lu faulted=0x%lx "
+           "setup_seq=0x%lx setup_refused=0x%lx",
            c.claims, c.headers_written, c.reclaimed, c.rejected, c.aliased, c.foreign,
-           c.unaligned, c.epoch_bumps, c.leaves, c.leaves_refused, c.window_reads, c.faulted_queues);
+           c.unaligned, c.epoch_bumps, c.leaves, c.leaves_refused, c.window_reads, c.faulted_queues,
+           c.setup_seq, c.setup_refused);
   return b;
 }
 
@@ -220,7 +228,7 @@ struct Opts {
   uint32_t mut = 0, literal = 0, entries = 0, default_perms = PERM_ALL, max_fail = 5;
   double hostile = 0.25;
   std::string csv, cov, min_out;
-  bool quiet = false, via_cp = false, cp_sticky = false;
+  bool quiet = false, via_cp = false, cp_sticky = false, flood = false;
 };
 
 // Run one sequence through the reference model and `impl`; return the first
@@ -236,6 +244,7 @@ static std::string counter_diff(const Counters& a, const Counters& b) {
 #define F(x) if (a.x != b.x) d += #x " ";
   F(claims) F(headers_written) F(reclaimed) F(rejected) F(aliased) F(foreign)
   F(unaligned) F(epoch_bumps) F(leaves) F(leaves_refused) F(window_reads) F(faulted_queues)
+  F(setup_seq) F(setup_refused)
 #undef F
   return d;
 }
@@ -335,6 +344,7 @@ int main(int argc, char** argv) {
     else if (a == "--no-counters") g_no_counters = true;
     else if (a == "--via-cp") o.via_cp = true;
     else if (a == "--cp-sticky") o.cp_sticky = true;
+    else if (a == "--flood") o.flood = true;
     else if (a == "--cp-issuer0") { o.via_cp = true; g_cp_issuer0 = true; }
     else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
   }
@@ -350,6 +360,7 @@ int main(int argc, char** argv) {
   gc.tenants = cfg.tenants;
   gc.buf_log2 = cfg.buf_log2;
   gc.hostile = o.hostile;
+  gc.flood = o.flood;
 
   // Implementation under test: SimX, or for a control the mutated model.
   Config mcfg = cfg; mcfg.mutations = o.mut;

@@ -9,7 +9,16 @@
 //
 // usage: dcr_fuzz [--seed S] [--n N] [--entries E] [--csv FILE] [--cov FILE]
 //                 [--max-fail K] [--min-out FILE] [--hostile F] [--rtl-compat MASK]
+//                 [--wait-setup] [--flood]
 //   --entries must match the ENTRIES the TB was built with.
+//   --wait-setup drives a COMMIT/LEAVE the way a producer does since the claim
+//   outcome (VX_checker_dcr setup_seq): it waits for the issuer's seq to move
+//   and compares seq/refused with the model after every one. Without it the
+//   writes keep their generated gaps, and only the seq is compared, at the
+//   checkpoints: the refused bit is the last outcome to resolve, which need
+//   not be the issuer's last write. --flood adds H_FLOOD (one tenant re-committing back to
+//   back); without --wait-setup that overflows the pending FIFO, the pre-fix
+//   producer, and is expected to disagree.
 
 #include "vl_simulator.h"
 #include "VVX_mem_checker_top.h"
@@ -39,12 +48,27 @@ static void reset() {
   tick(4);
 }
 
-static void dcr(const Write& w) {
+static bool g_wait_setup = false;
+
+static uint32_t issuer_seq(uint32_t q) { return uint32_t(sim->setup_seq >> (2 * q)) & 3; }
+
+// false on a hang (a COMMIT/LEAVE that never resolves, with --wait-setup)
+static bool dcr(const Write& w) {
+  const bool setup = g_wait_setup && (w.addr == R_BUF_COMMIT || w.addr == R_BUF_LEAVE);
+  const uint32_t snap = issuer_seq(w.issuer);
   sim->dcr_wr_valid = 1; sim->dcr_wr_addr = w.addr; sim->dcr_wr_data = w.value;
   sim->dcr_wr_issuer = w.issuer;
   tick();
   sim->dcr_wr_valid = 0;
-  if (w.gap) tick(w.gap);
+  if (setup) {
+    for (uint64_t i = 0; issuer_seq(w.issuer) == snap; ++i) {
+      if (i == INSTALL_LIMIT) return false;
+      tick();
+    }
+  } else if (w.gap) {
+    tick(w.gap);
+  }
+  return true;
 }
 
 static bool drain() {   // wait for queued installs; false on a hang
@@ -84,6 +108,11 @@ static Counters rtl_counters(const Counters& model) {
   c.leave_granules = model.leave_granules;
   c.window_reads = model.window_reads;   // the CP's rule, not the checker's
   c.headers_written -= model.leave_granules;
+  c.setup_seq = sim->setup_seq;
+  // A refused LEAVE resolves at once, a COMMIT when it installs, so only a
+  // producer that waits for each outcome sees them in its own order.
+  c.setup_refused = g_wait_setup ? sim->setup_refused : model.setup_refused;
+  c.faulted_queues = model.faulted_queues;   // the CP's, not the checker's
   // R5: two leave refusals in one cycle count once. Accept an under-count only.
   if ((g_rtl & RTL_LEAVE_CNT) && c.leaves_refused <= model.leaves_refused) c.leaves_refused = model.leaves_refused;
   return c;
@@ -94,7 +123,7 @@ static std::string counter_diff(const Counters& a, const Counters& b) {
   char buf[64];
 #define F(x) if (a.x != b.x) { snprintf(buf, sizeof buf, #x "=%lu/%lu ", a.x, b.x); d += buf; }
   F(claims) F(headers_written) F(reclaimed) F(rejected) F(aliased) F(foreign)
-  F(epoch_bumps) F(leaves) F(leaves_refused)
+  F(epoch_bumps) F(leaves) F(leaves_refused) F(setup_seq) F(setup_refused)
 #undef F
   return d;
 }
@@ -109,7 +138,23 @@ static std::string run_seq(const Config& cfg, const std::vector<Write>& seq,
   const size_t cps[3] = {seq.size() / 3, 2 * seq.size() / 3, seq.size()};
   size_t k = 0;
   for (int cp = 0; cp < 3; ++cp) {
-    for (; k < cps[cp]; ++k) { apply(ref, seq[k]); if (!seq[k].read && !seq[k].ack) dcr(seq[k]); }   // acks are the CP's
+    for (; k < cps[cp]; ++k) {
+      apply(ref, seq[k]);
+      if (seq[k].read || seq[k].ack) continue;   // the CP's, not the checker's
+      char at[64]; snprintf(at, sizeof at, " (at write %zu of %zu)", k + 1, seq.size());
+      if (!dcr(seq[k])) { g_sig = "hang"; return std::string("setup write never resolved") + at; }
+      if (g_wait_setup && (seq[k].addr == R_BUF_COMMIT || seq[k].addr == R_BUF_LEAVE)) {
+        Counters c = rtl_counters(ref.counters()), m = ref.counters();
+        if (c.setup_seq != m.setup_seq || c.setup_refused != m.setup_refused) {
+          g_sig = "outcome";
+          char b[160];
+          snprintf(b, sizeof b, "outcome (model/rtl): setup_seq=0x%lx/0x%lx setup_refused=0x%lx/0x%lx%s",
+                   m.setup_seq, c.setup_seq, m.setup_refused, c.setup_refused, at);
+          return b;
+        }
+      }
+    }
+
     char at[64]; snprintf(at, sizeof at, " (after write %zu of %zu)", k, seq.size());
     if (!drain()) { g_sig = "hang"; return std::string("installer still busy after ") + std::to_string(INSTALL_LIMIT) + " cycles" + at; }
     for (uint64_t a : addrs)
@@ -171,6 +216,7 @@ int main(int argc, char** argv) {
   uint64_t seed = 1, n = 100;
   uint32_t entries = 0, max_fail = 5, rtl = 0;
   double hostile = 0.25;
+  bool flood = false;
   std::string csv, covf, minf;
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -184,6 +230,8 @@ int main(int argc, char** argv) {
     else if (a == "--max-fail") max_fail = std::stoul(nx());
     else if (a == "--rtl-compat") rtl = std::stoul(nx(), nullptr, 0);
     else if (a == "--hostile") hostile = std::stod(nx());
+    else if (a == "--wait-setup") g_wait_setup = true;
+    else if (a == "--flood") flood = true;
     else if (a[0] == '+') continue;   // verilator plusargs
     else { fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
   }
@@ -195,6 +243,7 @@ int main(int argc, char** argv) {
   cfg.header_entries = entries; cfg.default_perms = VX_CFG_CHECKER_DEFAULT_PERMS;
   cfg.rtl = rtl; g_rtl = rtl;
   GenConfig gc; gc.tenants = cfg.tenants; gc.buf_log2 = cfg.buf_log2; gc.hostile = hostile;
+  gc.flood = flood;
 
   std::ofstream mf; if (!minf.empty()) mf.open(minf, std::ios::app);
   uint64_t probes = 0, writes = 0, fails = 0, first_fail = 0, cov[RULE_COUNT] = {}, act[ACT_COUNT] = {};

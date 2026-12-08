@@ -7,11 +7,11 @@ confine, leave) against a reference model written from
 | File | What |
 |---|---|
 | `model.h` | Reference model: per-issuer staging, header store, per-owner epochs, `judge`, counters, rule coverage; mutations (controls), spec-literal gap switches (`Literal`), known-RTL-deviation switches (`RtlCompat`) |
-| `gen.h` | Seeded generator: interleaved multi-issuer sequences, biased to valid deep states, ~25% hostile actions (39 action kinds) |
-| `model_test.cpp` | The model against the setup/judge cases of `hw/unittest/mem_checker` (67 checks) |
+| `gen.h` | Seeded generator: interleaved multi-issuer sequences, biased to valid deep states, ~25% hostile actions (39 action kinds, and the flood with `--flood`) |
+| `model_test.cpp` | The model against the setup/judge cases of `hw/unittest/mem_checker` (75 checks) |
 | `simx_fuzz.cpp` | Harness 1: model vs SimX `MemChecker`, directly or (`--via-cp`) through the C++ command processor's per-queue rings; ddmin minimisation |
-| `../../../hw/unittest/dcr_fuzz/` | Harness 2: model vs the RTL checker (Verilator, the mem_checker TB's top); `ENTRIES`, `DEFAULT_PERMS` select the build |
-| `run_mutants.sh` | Mutation controls: 13 mutants x 20 seeds, all checks and verdicts only |
+| `../../../hw/unittest/dcr_fuzz/` | Harness 2: model vs the RTL checker (Verilator, the mem_checker TB's top); `ENTRIES`, `DEFAULT_PERMS` select the build; `--wait-setup` drives COMMIT/LEAVE as a waiting producer |
+| `run_mutants.sh` | Mutation controls: 14 mutants x 20 seeds, all checks and verdicts only |
 | `run_all.sh` | Every run behind the report |
 | `repro_selfalias.cpp` | Reproducer for F1 (fixed on this branch) |
 
@@ -37,7 +37,7 @@ cd $VORTEX_HOME/build_fz/tests/fuzz/dcr
 ./simx_fuzz --seed 1 --n 100000 --entries 16         # small header store
 ./simx_fuzz --seed 1 --n 100000 --default-perms 5    # D9 R|X
 ./simx_fuzz --seed 1 --n 100000 --mut 0x1            # a control: must disagree
-(cd $U/dcr_fuzz && ./dcr_fuzz --seed 1 --n 20000 --rtl-compat 0x3c)
+(cd $U/dcr_fuzz && ./dcr_fuzz --seed 1 --n 20000 --rtl-compat 0x3c --wait-setup)
 $VORTEX_HOME/tests/fuzz/dcr/run_all.sh $VORTEX_HOME/build_fz <results dir>   # everything (~3 min)
 ```
 
@@ -94,6 +94,32 @@ CP: the RTL CP's hold is covered by the `cp_engine`, `cp_dcr_proxy` and
 `cp_axil_regfile` unit tests and by `tests/regression/squat` on xrtsim.
 Adding two actions changed every seed's sequence: the totals in
 `dcrfuzz_report.md` are for the generator before 8 Dec.
+
+## The claim outcome (added 8 Dec)
+
+The other half of the fix: the checker reports, per issuer, a 2-bit count of
+its resolved COMMIT/LEAVE writes (`setup_seq`) and whether the latest was
+refused (`setup_refused`); the CP waits for the count to move before it
+retires the write. The model resolves every COMMIT (refused iff `foreign`,
+`rejected` or `aliased` grew; a zero-size commit is not refused) and every
+LEAVE (refused iff `leaves_refused` grew), and both harnesses compare the two
+values with the counters (SimX `MemChecker::setup_seq/setup_refused`, the RTL
+TB's ports). In the RTL harness:
+
+- `--wait-setup` waits for the issuer's count after each COMMIT/LEAVE, as the
+  CP does, and compares the outcome after every one.
+- Without it the generated gaps stay, and only the count is compared, at the
+  checkpoints: a refused leave resolves at once and a commit when it installs,
+  so the refused bit is the last outcome to resolve, not necessarily the
+  issuer's last write. A producer that waits never sees the difference.
+- `--flood` (both harnesses) adds H_FLOOD, one tenant re-committing a large
+  range 20 times back to back. With `--wait-setup` it agrees; without, it
+  fills the pending FIFO (2 x tenants) and stops at the drop assertion, the
+  flood bug at the checker.
+
+Control: mutant 0x2000, a refused COMMIT/LEAVE reported as installed (the
+checker before the fix), which also raises no queue error. Post-fix results:
+`playground_2626/eval/results/dcrfuzz_f4/` (`eval/dcrfuzz_f4.sh`).
 
 ## Spec gaps and how they were settled
 

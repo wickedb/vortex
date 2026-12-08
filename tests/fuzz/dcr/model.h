@@ -67,6 +67,7 @@ enum Mutation : uint32_t {
   MUT_NO_STICKY       = 1u << 10, // a refused commit raises no queue error (the claim squat)
   MUT_STICKY_GLOBAL   = 1u << 11, // a refused commit faults every queue
   MUT_STICKY_NO_HOLD  = 1u << 12, // the error is raised but later commands still run
+  MUT_OUTCOME_SILENT  = 1u << 13, // a refused COMMIT/LEAVE reports as installed (pre-fix)
 };
 
 struct Header {
@@ -105,6 +106,11 @@ struct Counters {
   uint64_t leave_granules = 0;    // granules applied leaves rewrote (R1 mapping)
   uint64_t window_reads = 0;      // CMD_DCR_READs of the checker window (all refused, D5)
   uint64_t faulted_queues = 0;    // queues whose Q_ERROR holds Q_ERR_SETUP_REFUSED (a mask, CP only)
+  // The checker's per-issuer outcome (VX_checker_dcr setup_seq/setup_refused):
+  // 2 bits per issuer counting its resolved COMMIT/LEAVE writes mod 4, and a
+  // mask of issuers whose latest one was refused.
+  uint64_t setup_seq = 0;
+  uint64_t setup_refused = 0;
   bool operator==(const Counters& o) const {
     return std::memcmp(this, &o, sizeof(*this)) == 0;
   }
@@ -251,10 +257,18 @@ public:
     case R_BUF_COMMIT: {   // SPEC-GAP(1): any value commits
       const uint64_t before = refusals();
       const int r = commit(issuer);
-      if (refusals() != before) fault(issuer);
+      // Pre-fix (MUT_OUTCOME_SILENT) nobody learns of a refusal, so nothing faults.
+      const bool refused = refusals() != before && !mut(MUT_OUTCOME_SILENT);
+      resolve(issuer, refused);
+      if (refused) fault(issuer);
       return r;
     }
-    case R_BUF_LEAVE:    return leave(value, issuer);
+    case R_BUF_LEAVE: {
+      const uint64_t before = cnt_.leaves_refused;
+      const int r = leave(value, issuer);
+      resolve(issuer, cnt_.leaves_refused != before && !mut(MUT_OUTCOME_SILENT));
+      return r;
+    }
     case R_EPOCH:        return set_epoch(mut(MUT_REVOKE_OWNER) ? revoke_owner_[issuer] : issuer, value);
     case R_REVOKE_OWNER:
       if (mut(MUT_REVOKE_OWNER) && value < cfg_.tenants) revoke_owner_[issuer] = value;
@@ -317,6 +331,13 @@ private:
   static uint32_t lowest(uint32_t m) { uint32_t i = 0; while (!(m & 1)) { m >>= 1; ++i; } return i; }
   int hit(int r) { ++cov_[r]; return r; }
   uint64_t refusals() const { return cnt_.rejected + cnt_.aliased + cnt_.foreign; }
+  // Every COMMIT and LEAVE resolves exactly once, to its issuer. A zero-size
+  // commit installs nothing and is not a refusal.
+  void resolve(uint32_t q, bool refused) {
+    const uint64_t seq = ((cnt_.setup_seq >> (2 * q)) + 1) & 3;
+    cnt_.setup_seq = (cnt_.setup_seq & ~(uint64_t(3) << (2 * q))) | (seq << (2 * q));
+    cnt_.setup_refused = (cnt_.setup_refused & ~(uint64_t(1) << q)) | (uint64_t(refused) << q);
+  }
   // Commands of a faulted queue complete without effect.
   bool hold(uint32_t q) const {
     return cfg_.cp_sticky && faulted(q) && !mut(MUT_STICKY_NO_HOLD);

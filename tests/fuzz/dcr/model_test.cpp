@@ -262,6 +262,34 @@ int main() {
     claim(G2, GR, 0, RW, 0, NO_EXPIRY);
     expect(h.faulted(0) && h.header(G2 >> 20).owners == 1, "mutant: error raised but the queue not held");
   }
+  {
+    // The claim outcome (VX_checker_dcr setup_seq/setup_refused), per issuer.
+    const uint32_t RW = PERM_R | PERM_W;
+    Model o{Config{}}; M = &o;
+    auto seq = [&](uint32_t q) { return uint32_t(o.counters().setup_seq >> (2 * q)) & 3; };
+    auto ref = [&](uint32_t q) { return (o.counters().setup_refused >> q) & 1; };
+    const uint64_t G = 50 * GR;
+    claim(G, GR, 1, RW, RW, NO_EXPIRY, -1, 0);
+    expect(seq(1) == 1 && !ref(1) && seq(0) == 0, "outcome: an install resolves to its issuer only");
+    claim(G, GR, 0, RW, 0, NO_EXPIRY);
+    expect(seq(0) == 1 && ref(0), "outcome: the squatted claim is refused, and its issuer is told");
+    stage(G, GR, 1, RW, 0, NO_EXPIRY, 0); commit(0);
+    expect(seq(0) == 2 && ref(0), "outcome: a foreign-owner (D2) commit is refused");
+    stage(51 * GR, 0, 0, RW, 0, NO_EXPIRY, 0); commit(0);
+    expect(seq(0) == 3 && !ref(0), "outcome: a zero-size commit resolves, not refused");
+    leave(G, GR, 1);
+    expect(seq(1) == 2 && ref(1), "outcome: the last owner's leave is refused");
+    dcr(R_BUF_BASE, 0, 0); dcr(R_EPOCH, 0, 0);
+    expect(seq(0) == 3, "outcome: staging and epoch writes do not resolve");
+    claim(52 * GR, GR, 0, RW, 0, NO_EXPIRY);
+    expect(seq(0) == 0 && !ref(0), "outcome: the seq wraps mod 4 and the refusal clears");
+    Config sc; sc.mutations = MUT_OUTCOME_SILENT;
+    Model s(sc); M = &s;
+    claim(G, GR, 1, RW, RW, NO_EXPIRY, -1, 0);
+    claim(G, GR, 0, RW, 0, NO_EXPIRY);
+    expect(((s.counters().setup_seq >> 0) & 3) == 1 && !(s.counters().setup_refused & 1),
+           "mutant: the refusal resolves as installed (pre-fix)");
+  }
   printf("skipped TB cases (datapath, no model analogue): 11 IO bypass, 13/14 verdict hold, "
          "counter identities, T12 stack slices\n");
   if (errors) { printf("%d/%d checks FAILED\n", errors, checks); return 1; }
