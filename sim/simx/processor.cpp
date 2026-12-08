@@ -481,6 +481,16 @@ bool ProcessorImpl::cp_authorize(uint64_t addr, bool is_write, uint32_t issuer,
   return mem_checker_->cp_authorize(addr, is_write, issuer, taint, to_host);
 }
 
+bool ProcessorImpl::setup_write(uint32_t addr, uint32_t value, uint32_t issuer) {
+  const uint32_t seq = mem_checker_ ? mem_checker_->setup_seq(issuer) : 0;
+  this->dcr_write(addr, value, issuer);
+  if (!mem_checker_)
+    return false;
+  assert(mem_checker_->setup_seq(issuer) != seq);
+  (void)seq;
+  return mem_checker_->setup_refused(issuer);
+}
+
 int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value, uint32_t issuer) {
   // KMU DCRs route to the KMU and are not broadcast to cores.
   bool is_kmu_dcr = (addr >= VX_DCR_KMU_STATE_BEGIN && addr < VX_DCR_KMU_STATE_END);
@@ -651,6 +661,10 @@ void Processor::set_mem_telemetry_hook(std::function<void(const MemReq&)> hook) 
 
 int Processor::dcr_write(uint32_t addr, uint32_t value, uint32_t issuer) {
   return impl_->dcr_write(addr, value, issuer);
+}
+
+bool Processor::setup_write(uint32_t addr, uint32_t value, uint32_t issuer) {
+  return impl_->setup_write(addr, value, issuer);
 }
 
 int Processor::dcr_read(uint32_t addr, uint32_t tag, uint32_t* value) {

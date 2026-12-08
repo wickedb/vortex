@@ -166,9 +166,17 @@ bool CommandProcessor::dcr_write_(uint32_t qi, uint32_t addr, uint32_t value,
         q.shadow[si] = value;
         return true;
     }
+    if (is_setup_write_(addr) && hooks_.vortex_setup_write) {
+        (void)hooks_.vortex_setup_write(addr, value, qi);
+        return true;
+    }
     if (hooks_.vortex_dcr_write)
         hooks_.vortex_dcr_write(addr, value, qi);
     return true;
+}
+
+bool CommandProcessor::is_setup_write_(uint32_t addr) {
+    return addr == VX_DCR_CHECKER_BUF_COMMIT || addr == VX_DCR_CHECKER_BUF_LEAVE;
 }
 
 uint32_t CommandProcessor::dcr_read_(uint32_t qi, uint32_t addr, uint32_t tag) {

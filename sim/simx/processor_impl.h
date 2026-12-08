@@ -63,6 +63,11 @@ public:
 
   int dcr_read(uint32_t addr, uint32_t tag, uint32_t* value);
 
+  // A checker COMMIT or LEAVE from queue `issuer`: issued, and returned once
+  // the checker has resolved it. True when it was refused. Never refused
+  // when no checker is built.
+  bool setup_write(uint32_t addr, uint32_t value, uint32_t issuer);
+
   // The checker on the command processor's device path (D7): judges one
   // device line a CP command moves for queue `issuer`. Proceeds when no
   // checker is built. See MemChecker::cp_authorize.

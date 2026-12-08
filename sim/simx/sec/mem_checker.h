@@ -266,6 +266,12 @@ public:
   // issuer's own epoch.
   int dcr_write(uint32_t addr, uint32_t value, uint32_t issuer);
 
+  // Issuer `issuer`'s setup outcome, as VX_checker_dcr exports it: the count
+  // of its resolved COMMIT/LEAVE writes (mod 4), and whether the latest one
+  // was refused. A COMMIT or LEAVE resolves within its dcr_write here.
+  uint32_t setup_seq(uint32_t issuer) const;
+  bool setup_refused(uint32_t issuer) const;
+
   // Phase 4 revocation, scoped to one owner: bumping owner_eid's epoch-table
   // entry invalidates only *that owner's* grants whose grant_epoch has
   // fallen behind. No per-access write to any header, and no effect on any

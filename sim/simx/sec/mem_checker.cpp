@@ -199,6 +199,17 @@ private:
   // retarget that tenant's claim.
   std::array<Claim, VX_CFG_CHECKER_TENANTS> claims_;
 
+  // Per issuer, as VX_checker_dcr exports them: resolved COMMIT/LEAVE count
+  // (mod 4) and whether the latest one was refused. Installs are
+  // instantaneous here, so an operation resolves within its own write.
+  struct SetupOutcome { uint32_t seq = 0; bool refused = false; };
+  std::array<SetupOutcome, VX_CFG_CHECKER_TENANTS> outcome_;
+
+  void resolve(uint32_t issuer, bool refused) {
+    outcome_[issuer].seq = (outcome_[issuer].seq + 1) & 3u;
+    outcome_[issuer].refused = refused;
+  }
+
 public:
   Impl(MemChecker* simobject, const Config& config)
     : simobject_(simobject)
@@ -273,6 +284,13 @@ public:
   // `issuer` is the command-processor queue the write came from, i.e. the
   // tenant (spec D1/D2). Staging is per issuer, claims and leaves are judged
   // against it, and a revocation advances the issuer's own epoch.
+  uint32_t setup_seq(uint32_t issuer) const {
+    return (issuer < outcome_.size()) ? outcome_[issuer].seq : 0;
+  }
+  bool setup_refused(uint32_t issuer) const {
+    return (issuer < outcome_.size()) && outcome_[issuer].refused;
+  }
+
   int dcr_write(uint32_t addr, uint32_t value, uint32_t issuer) {
     if (issuer >= claims_.size()) {
       ++perf_stats_.claims_foreign;
@@ -290,10 +308,10 @@ public:
     case DCR_CHECKER_BUF_CONFINED: c.confined = value; break;
     case DCR_CHECKER_BUF_GRANTEE:  c.grantee = value; break;
     case DCR_CHECKER_BUF_LEAVE:
-      this->leave(c, value, issuer);
+      this->resolve(issuer, !this->leave(c, value, issuer));
       break;
     case DCR_CHECKER_BUF_COMMIT:
-      this->install_claim(c, issuer);
+      this->resolve(issuer, !this->install_claim(c, issuer));
       break;
     case DCR_CHECKER_REVOKE_OWNER:
       // Retired (spec D3): a revocation advances the issuer's own epoch, so
@@ -701,15 +719,17 @@ private:
   // never share a granule (playground_2626/PROJECT.md §2.3). Alignment is
   // counted, not enforced: a single-owner claim may sit unaligned and overlap
   // unclaimed code or stack granules harmlessly (vecadd_claimed relies on it).
-  void install_claim(const Claim& c, uint32_t issuer) {
+  // Returns false when the claim is refused; a zero-size claim installs
+  // nothing and is not a refusal.
+  bool install_claim(const Claim& c, uint32_t issuer) {
     if (c.size == 0)
-      return;
+      return true;
     // Authorship (spec D2): a tenant claims for itself only. Counted apart
     // from rejected/aliased: it is an attempt, not a conflict or a capacity
     // limit.
     if (c.owner != issuer || issuer >= VX_CFG_CHECKER_TENANTS) {
       ++perf_stats_.claims_foreign;
-      return;
+      return false;
     }
     const uint32_t tenants = (1u << VX_CFG_CHECKER_TENANTS) - 1;
     const uint32_t self    = eid_bit(issuer);
@@ -718,7 +738,7 @@ private:
     // S4: a grant names one tenant, and only a sole owner grants.
     if (grant != 0 && (owners != self || c.grantee >= VX_CFG_CHECKER_TENANTS)) {
       ++perf_stats_.claims_rejected;
-      return;
+      return false;
     }
     uint64_t first = uint64_t(c.base) >> config_.buffer_log2;
     uint64_t last  = (uint64_t(c.base) + c.size - 1) >> config_.buffer_log2;
@@ -739,7 +759,7 @@ private:
     // so such a claim is refused whole, as an alias.
     if (last - first + 1 > uint64_t(header_mask_) + 1) {
       ++perf_stats_.claims_aliased;
-      return;
+      return false;
     }
 
     // Pre-pass: refuse before mutating anything.
@@ -750,12 +770,12 @@ private:
         // Installing here would hand that buffer this claim's policy (the
         // reason the store needs a tag at all, PROJECT.md §10 item #5).
         ++perf_stats_.claims_aliased;
-        return;
+        return false;
       }
       const uint32_t cur = entry.valid ? entry.header.owners : 0u;
       if (cur != 0 && !(cur == self && owners == self)) {
         ++perf_stats_.claims_rejected;
-        return;
+        return false;
       }
     }
 
@@ -777,6 +797,7 @@ private:
       ++perf_stats_.headers_written;
     }
     ++perf_stats_.dcr_claims;
+    return true;
   }
 
   // Release (S2): owner `eid` leaves every granule of the issuer's staged
@@ -784,11 +805,11 @@ private:
   // unclaimed, does not list `eid` as an owner, or would be left with no
   // owner. Only an owner removes itself: `eid` must be the issuer (spec D2).
   // A joint granule carries no grant, so the remaining set inherits none.
-  void leave(const Claim& c, uint32_t eid, uint32_t issuer) {
+  bool leave(const Claim& c, uint32_t eid, uint32_t issuer) {
     const uint32_t me = eid_bit(eid);
     if (c.size == 0 || me == 0 || eid != issuer) {
       ++perf_stats_.leaves_refused;
-      return;
+      return false;
     }
     uint64_t first = uint64_t(c.base) >> config_.buffer_log2;
     uint64_t last  = (uint64_t(c.base) + c.size - 1) >> config_.buffer_log2;
@@ -796,17 +817,18 @@ private:
       const StoreEntry& entry = header_store_[id & header_mask_];
       if (!entry.valid || entry.tag != id) {
         ++perf_stats_.leaves_refused;
-        return;
+        return false;
       }
       const uint32_t owners = entry.header.owners;
       if ((owners & me) == 0 || owners == me) {
         ++perf_stats_.leaves_refused;
-        return;
+        return false;
       }
     }
     for (uint64_t id = first; id <= last; ++id)
       header_store_[id & header_mask_].header.owners &= ~me;
     ++perf_stats_.leaves;
+    return true;
   }
 
   // A denied request under enforcement never reaches DRAM. Reads get a poison
@@ -911,6 +933,14 @@ void MemChecker::set_epoch(uint32_t owner_eid, uint64_t epoch) {
 
 int MemChecker::dcr_write(uint32_t addr, uint32_t value, uint32_t issuer) {
   return impl_->dcr_write(addr, value, issuer);
+}
+
+uint32_t MemChecker::setup_seq(uint32_t issuer) const {
+  return impl_->setup_seq(issuer);
+}
+
+bool MemChecker::setup_refused(uint32_t issuer) const {
+  return impl_->setup_refused(issuer);
 }
 
 void MemChecker::note_launch_issuer(uint32_t issuer) {

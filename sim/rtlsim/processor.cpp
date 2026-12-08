@@ -261,6 +261,21 @@ public:
     return 0;
   }
 
+  // The checker resolves a COMMIT/LEAVE some cycles after the write (a
+  // claim's install walks its granules); its issuer's setup_seq moves then.
+  bool setup_write(uint32_t addr, uint32_t value, uint32_t issuer) {
+#ifdef VX_CFG_CHECKER_ENABLE
+    const uint32_t seq = this->setup_seq(issuer);
+    this->dcr_write(addr, value, issuer);
+    while (this->setup_seq(issuer) == seq)
+      this->tick();
+    return (uint64_t(device_->setup_refused) >> issuer) & 1;
+#else
+    this->dcr_write(addr, value, issuer);
+    return false;
+#endif
+  }
+
   int dcr_read(uint32_t addr, uint32_t tag, uint32_t* value) {
     device_->dcr_req_valid  = 1;
     device_->dcr_req_rw     = 0;
@@ -290,6 +305,12 @@ public:
   }
 
 private:
+
+#ifdef VX_CFG_CHECKER_ENABLE
+  uint32_t setup_seq(uint32_t issuer) const {
+    return uint32_t(uint64_t(device_->setup_seq) >> (2 * issuer)) & 3u;
+  }
+#endif
 
   void reset() {
     this->mem_bus_reset();
@@ -538,6 +559,10 @@ void Processor::run(HostMonitor* monitor, CoutDrainer* cout_drainer) {
 
 int Processor::dcr_write(uint32_t addr, uint32_t value, uint32_t issuer) {
   return impl_->dcr_write(addr, value, issuer);
+}
+
+bool Processor::setup_write(uint32_t addr, uint32_t value, uint32_t issuer) {
+  return impl_->setup_write(addr, value, issuer);
 }
 
 int Processor::dcr_read(uint32_t addr, uint32_t tag, uint32_t* value) {

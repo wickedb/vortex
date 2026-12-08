@@ -162,6 +162,9 @@ private:
     h.vortex_dcr_write = [this](uint32_t addr, uint32_t value, uint32_t issuer) {
       processor_.dcr_write(addr, value, issuer);
     };
+    h.vortex_setup_write = [this](uint32_t addr, uint32_t value, uint32_t issuer) -> bool {
+      return processor_.setup_write(addr, value, issuer);
+    };
     // D7: the checker on the CP's device path. Host regions are the host
     // side of a transfer (the RTL CP reaches them on its host port), so only
     // device lines are judged.

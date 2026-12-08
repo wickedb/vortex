@@ -104,6 +104,13 @@ public:
         // path attributes claims and revocations to it.
         std::function<void(uint32_t addr, uint32_t value, uint32_t issuer)> vortex_dcr_write;
 
+        // A checker COMMIT or LEAVE (VX_checker_dcr's setup operations) from
+        // queue `issuer`: issue it and return once the checker has resolved
+        // it, true if it was refused. The queue's next command waits for it,
+        // as the RTL DCR proxy waits on setup_seq. Unset (no checker): the
+        // write goes out through vortex_dcr_write and is never refused.
+        std::function<bool(uint32_t addr, uint32_t value, uint32_t issuer)> vortex_setup_write;
+
         // Issue a single DCR read to Vortex (for CMD_DCR_READ). `tag` is
         // placed on the DCR data bus and addresses things like per-core
         // CACHE_FLUSH. The backend must block until the response is
@@ -337,6 +344,7 @@ private:
     // launch register is captured in the queue's shadow; anything else goes
     // to the GPU tagged with the issuing queue. Returns true unless dropped.
     bool dcr_write_(uint32_t qi, uint32_t addr, uint32_t value, bool indirect);
+    static bool is_setup_write_(uint32_t addr);
     // A DCR read on behalf of queue `qi`. Reads of the privileged window are
     // refused (counted, answered with 0) unless VX_CFG_CHECKER_DEBUG_READS.
     uint32_t dcr_read_(uint32_t qi, uint32_t addr, uint32_t tag);
