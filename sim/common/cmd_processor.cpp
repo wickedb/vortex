@@ -167,7 +167,11 @@ bool CommandProcessor::dcr_write_(uint32_t qi, uint32_t addr, uint32_t value,
         return true;
     }
     if (is_setup_write_(addr) && hooks_.vortex_setup_write) {
-        (void)hooks_.vortex_setup_write(addr, value, qi);
+        // A refused claim faults the queue: a tenant that carried on would
+        // upload into a granule someone else owns. A refused leave changes
+        // nothing the tenant relies on, so it does not.
+        if (hooks_.vortex_setup_write(addr, value, qi) && addr == VX_DCR_CHECKER_BUF_COMMIT)
+            q.regs.error |= Q_ERR_SETUP_REFUSED;
         return true;
     }
     if (hooks_.vortex_dcr_write)
@@ -229,8 +233,8 @@ void CommandProcessor::mmio_write(uint32_t off, uint32_t value) {
                 r.tail = (uint64_t(value) << 32) | uint64_t(r.tail_lo_staging);
                 return;
             }
-            // SEQNUM / ERROR are RO; ignore.
-            case 0x28: case 0x2C: return;
+            case 0x28: return;   // SEQNUM is RO
+            case 0x2C: r.error &= ~(value & Q_ERR_SETUP_REFUSED); return;
         }
     }
     // Unknown offset — silently ignored.
@@ -239,7 +243,12 @@ void CommandProcessor::mmio_write(uint32_t off, uint32_t value) {
 uint32_t CommandProcessor::mmio_read(uint32_t off) const {
     switch (off) {
         case 0x000: return cp_ctrl_;
-        case 0x004: return uint32_t(busy() ? 1 : 0);    // CP_STATUS bit0
+        case 0x004: {                                   // CP_STATUS
+            uint32_t error = 0;
+            for (const QState& q : qs_)
+                error |= q.regs.error;
+            return uint32_t(busy() ? 1 : 0) | (error ? 2u : 0u);
+        }
         case 0x008: {
             // CP_DEV_CAPS: {SUPPORTS_QMD:1 @bit26 | SUPPORTS_DRAW:1 @bit25 |
             // VM_ENABLED:1 @bit24 | AXI_TID_W:8 | RING_LOG2:8 | NUM_QUEUES:8}.
@@ -641,7 +650,10 @@ void CommandProcessor::tick_engine(uint32_t qi) {
             return;
 
         case EngState::Decode:
-            q.eng_state = q.cur_is_no_resource ? EngState::Retire : EngState::Bid;
+            // A faulted queue is held: its commands retire unexecuted until
+            // the host acknowledges Q_ERROR.
+            q.eng_state = (q.cur_is_no_resource || q.regs.error != 0) ? EngState::Retire
+                                                                     : EngState::Bid;
             return;
 
         case EngState::Bid:

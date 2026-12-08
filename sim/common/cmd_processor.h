@@ -41,7 +41,10 @@
 //     0x120    Q_TAIL_LO          (staging)
 //     0x124    Q_TAIL_HI          (atomic commit)
 //     0x128    Q_SEQNUM           (RO mirror)
-//     0x12C    Q_ERROR
+//     0x12C    Q_ERROR            RW1C bit0 = setup fault: a checker COMMIT
+//                                 was refused, and the queue's later
+//                                 commands retire unexecuted until the host
+//                                 writes 1 here
 //     0x130    Q_LAST_DCR_RSP     (RO — latest CMD_DCR_READ response)
 //     0x134    Q_DCR_BLOCKED      (RO — DCR accesses refused by the
 //                                 privileged-window filter; see
@@ -259,8 +262,9 @@ private:
         // CP-tracked state (not host-writable):
         uint64_t head        = 0;      // bytes consumed
         uint64_t seqnum      = 0;      // commands retired
-        uint32_t error       = 0;
+        uint32_t error       = 0;      // Q_ERR_* bits
     };
+    static constexpr uint32_t Q_ERR_SETUP_REFUSED = 1u << 0;
 
     // ----- Launch shadow -----
     // The KMU launch registers, and the MMU root under VM, captured per queue
