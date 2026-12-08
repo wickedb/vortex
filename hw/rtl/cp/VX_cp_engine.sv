@@ -18,6 +18,13 @@
 //   WAIT_DONE    : hold bid until resource signals done
 //   RETIRE       : pulse retire_evt + advance seqnum; back to IDLE
 //
+// Setup fault (sticky): a checker COMMIT the checker refused retires with the
+// DCR proxy's `fault`, and from then on the queue's commands are retired
+// without being executed (DECODE goes straight to RETIRE), so nothing the
+// tenant queued after a claim it does not hold -- an upload, a launch -- takes
+// effect. The host sees Q_ERROR bit 0 and acknowledges by writing it
+// (`err_clear`); a queue reset clears it too.
+//
 // Opcodes handled:
 //   - CMD_NOP / CMD_FENCE                          (retire immediately)
 //   - CMD_LAUNCH                                   (bid KMU)
@@ -61,6 +68,12 @@ module VX_cp_engine
   input  wire                     dma_done_i,
   input  wire                     dcr_done_i,
   input  wire                     event_done_i,
+  // With dcr_done_i: the command was a refused checker COMMIT.
+  input  wire                     dcr_fault_i,
+
+  // Host acknowledgement of the setup fault (Q_ERROR write), and the fault.
+  input  wire                     err_clear,
+  output wire                     faulted,
 
   // Retirement signaling to VX_cp_completion. `retire_evt` is held high in
   // S_RETIRE until `retire_ready_i` is observed — valid/ready handshake so
@@ -95,6 +108,7 @@ module VX_cp_engine
   cp_resource_e cur_res;
   logic         no_resource;        // true for opcodes that bypass arbiters (NOP, FENCE, EVENT_*)
   logic [63:0]  seqnum_r;
+  logic         faulted_r;
 
   // S_IDLE with no command presented means nothing is in flight and no
   // resource grant is held, so the retire counter can be cleared safely.
@@ -141,6 +155,7 @@ module VX_cp_engine
       cur_res     <= RES_KMU;
       no_resource <= 1'b0;
       seqnum_r    <= '0;
+      faulted_r   <= 1'b0;
     end else if (clear) begin
       // Only asserted while `idle` holds — see VX_cp_core.
       fsm         <= S_IDLE;
@@ -148,7 +163,10 @@ module VX_cp_engine
       cur_res     <= RES_KMU;
       no_resource <= 1'b0;
       seqnum_r    <= '0;
+      faulted_r   <= 1'b0;
     end else begin
+      if (err_clear)
+        faulted_r <= 1'b0;
       case (fsm)
         S_IDLE: begin
           if (cmd_in_valid) begin
@@ -160,7 +178,7 @@ module VX_cp_engine
           res         = classify(cp_opcode_e'(cur_cmd.hdr.opcode), skip_flag);
           cur_res     <= res;
           no_resource <= skip_flag;
-          if (skip_flag) begin
+          if (skip_flag || faulted_r) begin
             fsm <= S_RETIRE;
           end else begin
             fsm <= S_BID;
@@ -181,7 +199,11 @@ module VX_cp_engine
           case (cur_res)
             RES_KMU:   if (kmu_done_i)   fsm <= S_RETIRE;
             RES_DMA:   if (dma_done_i)   fsm <= S_RETIRE;
-            RES_DCR:   if (dcr_done_i)   fsm <= S_RETIRE;
+            RES_DCR:   if (dcr_done_i) begin
+                         fsm <= S_RETIRE;
+                         if (dcr_fault_i)
+                           faulted_r <= 1'b1;
+                       end
             RES_EVT: if (event_done_i) fsm <= S_RETIRE;
             default:                     fsm <= S_RETIRE;
           endcase
@@ -260,6 +282,7 @@ module VX_cp_engine
   // q_seqnum -> q_state -> state_in -> state_out -> q_seqnum through the
   // regfile. seqnum_r is a register, so this path is genuinely acyclic.
   assign seqnum_out = seqnum_r;
+  assign faulted    = faulted_r;
 
   `UNUSED_VAR (QID)
   `UNUSED_VAR (no_resource)

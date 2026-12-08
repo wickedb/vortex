@@ -32,8 +32,10 @@
 //      pulse, response 0.
 //  10. A write to the checker window is NOT refused: it reaches the bus with
 //      its issuer (the checker judges it). A COMMIT then waits for its
-//      queue's setup_seq to move (another queue's move does not count).
-//  11. A LEAVE waits likewise.
+//      queue's setup_seq to move (another queue's move does not count), and
+//      done comes with fault set from setup_refused.
+//  11. An installed COMMIT: done without fault.
+//  12. A refused LEAVE: done without fault (only a refused claim faults).
 // ============================================================================
 
 #include "vl_simulator.h"
@@ -316,12 +318,27 @@ int main(int argc, char** argv) {
     sim->setup_refused |= 1u << 3;
     cycle(sim, tick);
     sim->eval();
-    EXPECT(sim->done == 1, "commit: done once its outcome is in");
+    EXPECT(sim->done == 1 && sim->fault == 1, "refused commit: done with fault");
     cycle(sim, tick);
     sim->eval();
-    EXPECT(sim->done == 0 && sim->idle == 1, "commit: one done pulse");
+    EXPECT(sim->done == 0 && sim->fault == 0 && sim->idle == 1, "refused commit: one done pulse");
 
-    // ----- Test 11: a leave waits for its outcome too. -----
+    // ----- Test 11: an installed commit: done, no fault. -----
+    set_cmd(sim.operator->(), OP_DCR_WRITE, 0x305, 1);
+    sim->grant = 1;
+    cycle(sim, tick);
+    sim->grant = 0;
+    cycle(sim, tick);   // S_REQ: snapshot (seq 1)
+    sim->eval();
+    EXPECT(sim->done == 0, "installed commit: waits");
+    sim->setup_seq     = (sim->setup_seq & ~(3u << 6)) | (2u << 6);
+    sim->setup_refused &= ~(1u << 3);
+    cycle(sim, tick);
+    sim->eval();
+    EXPECT(sim->done == 1 && sim->fault == 0, "installed commit: done without fault");
+    cycle(sim, tick);
+
+    // ----- Test 12: a refused leave: done, no fault. -----
     set_cmd(sim.operator->(), OP_DCR_WRITE, 0x30B, 1);  // VX_DCR_CHECKER_BUF_LEAVE
     sim->grant = 1;
     cycle(sim, tick);
@@ -329,11 +346,11 @@ int main(int argc, char** argv) {
     cycle(sim, tick);
     sim->eval();
     EXPECT(sim->done == 0, "leave: waits for its outcome");
-    sim->setup_seq     = (sim->setup_seq & ~(3u << 6)) | (2u << 6);
+    sim->setup_seq     = (sim->setup_seq & ~(3u << 6)) | (3u << 6);
     sim->setup_refused |= 1u << 3;
     cycle(sim, tick);
     sim->eval();
-    EXPECT(sim->done == 1, "leave: done once its outcome is in");
+    EXPECT(sim->done == 1 && sim->fault == 0, "refused leave: done without fault");
     cycle(sim, tick);
 
     std::printf("PASSED\n");

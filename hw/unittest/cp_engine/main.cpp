@@ -26,6 +26,9 @@
 //   - retire_seqnum monotonically increments by 1 per retired command
 //   - profiling pulses (submit/start/end) fire exactly when F_PROFILE is set
 //   - state_prio propagates into the bid line priority field
+//   - a DCR command that completes with dcr_fault_i sets faulted; while it
+//     is set every later command retires without bidding; err_clear and
+//     clear each end it
 // ============================================================================
 
 #include "vl_simulator.h"
@@ -134,7 +137,7 @@ static uint64_t run_one_cmd(vl_simulator<T>& sim, uint64_t& tick,
                             uint8_t opcode, uint8_t flags,
                             bool expect_kmu, bool expect_dma,
                             bool expect_dcr, bool expect_event,
-                            uint64_t prior_seqnum) {
+                            uint64_t prior_seqnum, bool dcr_fault = false) {
     // ----- Pre-condition: engine in IDLE -----
     sim->cmd_in_valid = 0;
     set_cmd(sim.operator->(), 0);
@@ -212,7 +215,9 @@ static uint64_t run_one_cmd(vl_simulator<T>& sim, uint64_t& tick,
         if (expect_dma)   sim->dma_done_i   = 1;
         if (expect_dcr)   sim->dcr_done_i   = 1;
         if (expect_event) sim->event_done_i = 1;
+        sim->dcr_fault_i = dcr_fault;
         cycle(sim, tick);
+        sim->dcr_fault_i  = 0;
         sim->kmu_done_i   = 0;
         sim->dma_done_i   = 0;
         sim->dcr_done_i   = 0;
@@ -261,6 +266,9 @@ int main(int argc, char** argv) {
     sim->dma_done_i   = 0;
     sim->dcr_done_i   = 0;
     sim->event_done_i = 0;
+    sim->dcr_fault_i  = 0;
+    sim->clear        = 0;
+    sim->err_clear    = 0;
     tick = sim.reset(tick);
 
     uint64_t seq = 0;
@@ -322,6 +330,36 @@ int main(int argc, char** argv) {
     sim->kmu_done_i = 0;
     cycle(sim, tick);                   // RETIRE -> IDLE
     ++seq;
+    sim->state_prio = 0;
+
+    // ----- Sticky setup error -----
+    sim->eval();
+    EXPECT(sim->faulted == 0, "faulted before any refusal");
+    seq = run_one_cmd(sim, tick, OP_DCR_WRITE, 0, false, false, true, false, seq, /*fault=*/true);
+    sim->eval();
+    EXPECT(sim->faulted == 1, "a refused claim must fault the queue");
+    // Held: LAUNCH, MEM_WRITE and DCR_WRITE retire without bidding.
+    seq = run_one_cmd(sim, tick, OP_LAUNCH,    0, false, false, false, false, seq);
+    seq = run_one_cmd(sim, tick, OP_MEM_WRITE, 0, false, false, false, false, seq);
+    seq = run_one_cmd(sim, tick, OP_DCR_WRITE, 0, false, false, false, false, seq);
+    sim->eval();
+    EXPECT(sim->faulted == 1, "the fault is sticky");
+    sim->err_clear = 1;
+    cycle(sim, tick);
+    sim->err_clear = 0;
+    sim->eval();
+    EXPECT(sim->faulted == 0, "err_clear ends the fault");
+    seq = run_one_cmd(sim, tick, OP_LAUNCH, 0, true, false, false, false, seq);
+    // A queue reset ends it too (and zeroes the retire counter).
+    seq = run_one_cmd(sim, tick, OP_DCR_WRITE, 0, false, false, true, false, seq, /*fault=*/true);
+    sim->eval();
+    EXPECT(sim->faulted == 1, "second refusal faults again");
+    sim->clear = 1;
+    cycle(sim, tick);
+    sim->clear = 0;
+    sim->eval();
+    EXPECT(sim->faulted == 0, "clear ends the fault");
+    run_one_cmd(sim, tick, OP_LAUNCH, 0, true, false, false, false, /*prior=*/0);
 
     std::printf("PASSED — %lu commands retired\n", (unsigned long)seq);
     return 0;

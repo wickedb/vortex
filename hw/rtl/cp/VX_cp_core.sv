@@ -149,6 +149,8 @@ module VX_cp_core
   // accepted the ordering. Same footgun as the drain-counter wires in
   // VX_afu_wrap.)
   logic       q_reset_pending [NUM_QUEUES];
+  logic       q_err_clear     [NUM_QUEUES];
+  logic       q_faulted       [NUM_QUEUES];
   logic       q_clear         [NUM_QUEUES];
   logic       fetch_idle      [NUM_QUEUES];
   logic       engine_idle     [NUM_QUEUES];
@@ -169,6 +171,7 @@ module VX_cp_core
     .dcr_blocked    (q_blocked),
     .q_state        (q_state),
     .q_reset_pulse  (q_reset_pulse),
+    .q_err_clear    (q_err_clear),
     .q_clear_ack    (q_clear),
     .dbg_host_w_counts (dbg_host_w_counts),
     .dbg_host_r_counts (dbg_host_r_counts)
@@ -200,6 +203,7 @@ module VX_cp_core
 
   // Shared-resource done pulses.
   logic launch_done, dma_done, dcr_done, event_done;
+  logic dcr_fault;
 
   // Per-CPE AXI sub-master ports (fetch is the only AXI user per CPE).
   VX_mem_axi_if #(.ADDR_W(ADDR_W), .DATA_W(DATA_W), .ID_W(ID_W))
@@ -242,6 +246,9 @@ module VX_cp_core
         .dma_done_i    (dma_done),
         .dcr_done_i    (dcr_done),
         .event_done_i  (event_done),
+        .dcr_fault_i   (dcr_fault),
+        .err_clear     (q_err_clear[q]),
+        .faulted       (q_faulted[q]),
         .retire_evt    (retire_evt[q]),
         .retire_seqnum (retire_seqnum[q]),
         .retire_ready_i(retire_ready[q]),
@@ -255,7 +262,7 @@ module VX_cp_core
 
       // Telemetry up to the regfile.
       assign q_seqnum_to_reg[q] = seqnum_out[q];
-      assign q_error_to_reg [q] = 32'd0;   // per-queue error reporting reserved
+      assign q_error_to_reg [q] = {31'd0, q_faulted[q]};
     end
   endgenerate
 
@@ -465,6 +472,7 @@ module VX_cp_core
     .rsp_update     (px_rsp_update),
     .cur_q          (px_cur_q),
     .blocked        (px_blocked),
+    .fault          (dcr_fault),
     .shadow_wr      (px_shadow_wr),
     .shadow_idx     (px_shadow_idx),
     .shadow_wr_data (px_shadow_wr_data),
@@ -666,6 +674,7 @@ module VX_cp_core
     cp_error = 1'b0;
     for (int i = 0; i < NUM_QUEUES; ++i) begin
       if (cpe_cmd_valid[i]) cp_busy = 1'b1;
+      if (q_faulted[i])     cp_error = 1'b1;
     end
     if (any_kmu_grant || any_dma_grant || any_dcr_grant ||
         any_event_grant) cp_busy = 1'b1;

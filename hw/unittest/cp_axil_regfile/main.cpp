@@ -346,6 +346,21 @@ int main(int argc, char** argv) {
                "T11: GPU_DEV_CAPS_LO is read-only");
     }
 
-    std::printf("PASSED — 11 scenarios\n");
+    // ----- Test 12: Q_ERROR is write-1-to-clear: bit0 = 1 pulses err_clear -----
+    {
+        sim->eval();
+        uint8_t n0 = sim->q0_err_clear_cnt;
+        sim->q_error_packed = 1;
+        EXPECT((axil_read(sim, tick, Q0_BASE + Q_ERROR) & 0xffffffff) == 1, "T12: Q_ERROR reads the engine flag");
+        EXPECT(axil_write(sim, tick, Q0_BASE + Q_ERROR, 0) == 0, "T12: write 0 OKAY");
+        for (int i = 0; i < 2; ++i) cycle(sim, tick);
+        EXPECT(sim->q0_err_clear_cnt == n0, "T12: writing 0 must not clear");
+        EXPECT(axil_write(sim, tick, Q0_BASE + Q_ERROR, 1) == 0, "T12: write 1 OKAY");
+        for (int i = 0; i < 2; ++i) cycle(sim, tick);
+        EXPECT(sim->q0_err_clear_cnt == uint8_t(n0 + 1), "T12: writing 1 clears, once");
+        sim->q_error_packed = 0;
+    }
+
+    std::printf("PASSED — 12 scenarios\n");
     return 0;
 }

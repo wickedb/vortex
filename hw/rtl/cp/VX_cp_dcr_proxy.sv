@@ -29,7 +29,9 @@
 //
 // A write of the checker's BUF_COMMIT or BUF_LEAVE retires only once the
 // checker has resolved it (S_WAIT_SETUP: the queue's setup_seq moves), so the
-// queue's next command never runs ahead of its claim.
+// queue's next command never runs ahead of its claim. A refused COMMIT
+// retires with `fault`, which stops the queue (VX_cp_engine); a refused
+// LEAVE only keeps the issuer an owner, so it does not fault.
 // ============================================================================
 
 module VX_cp_dcr_proxy
@@ -65,6 +67,8 @@ module VX_cp_dcr_proxy
   output logic [QW-1:0]                cur_q,
   // One-cycle pulse: a read of the checker window was refused (spec D5).
   output logic                         blocked,
+  // With `done`: the command was a checker COMMIT that the checker refused.
+  output logic                         fault,
 
   // Launch shadow (spec D4): a write of a launch register is captured for the
   // issuing queue instead of reaching the GPU, and a read of one is answered
@@ -86,7 +90,6 @@ module VX_cp_dcr_proxy
   input  wire  [2*`VX_CFG_CHECKER_TENANTS-1:0] setup_seq,
   input  wire  [`VX_CFG_CHECKER_TENANTS-1:0]   setup_refused
 );
-  `UNUSED_VAR (setup_refused)
 
   typedef enum logic [2:0] {
     S_IDLE,
@@ -123,6 +126,7 @@ module VX_cp_dcr_proxy
   wire refuse_read = (`VX_CFG_CHECKER_DEBUG_READS == 0) && is_read && is_checker_addr(cmd_addr);
   logic [QW-1:0] q_r;
   logic [1:0]    seq_snap;   // the queue's setup_seq when its write went out
+  logic          fault_r;
 
 `ifdef VX_CFG_CHECKER_ENABLE
   `STATIC_ASSERT(NUM_QUEUES <= `VX_CFG_CHECKER_TENANTS, ("a queue's issuer has no setup outcome in the checker"))
@@ -131,6 +135,7 @@ module VX_cp_dcr_proxy
   wire pending_is_setup = 1'b0;   // nothing answers
 `endif
   wire [1:0] q_seq     = setup_seq[2 * 32'(q_r) +: 2];
+  wire       q_refused = setup_refused[32'(q_r) +: 1];
 
   always_ff @(posedge clk) begin
     if (reset) begin
@@ -144,10 +149,12 @@ module VX_cp_dcr_proxy
       flush_cid        <= '0;
       q_r              <= '0;
       seq_snap         <= '0;
+      fault_r          <= 1'b0;
     end else begin
       case (state)
         S_IDLE: begin
           if (grant) begin
+            fault_r          <= 1'b0;
             pending_is_read  <= is_read;
             pending_is_flush <= is_flush;
             pending_addr     <= cmd_addr;
@@ -186,8 +193,11 @@ module VX_cp_dcr_proxy
           end
         end
         S_WAIT_SETUP: begin
-          if (q_seq != seq_snap)
-            state <= S_DONE;
+          if (q_seq != seq_snap) begin
+            fault_r <= (pending_addr == `VX_DCR_ADDR_BITS'(`VX_DCR_CHECKER_BUF_COMMIT))
+                    && q_refused;
+            state   <= S_DONE;
+          end
         end
         S_WAIT_RSP: begin
           if (dcr_rsp_valid) begin
@@ -226,6 +236,7 @@ module VX_cp_dcr_proxy
     done          = (state == S_DONE);
     last_rsp_data = rsp_data_r;
     rsp_update    = (state == S_DONE) && (pending_is_read || pending_is_flush);
+    fault         = (state == S_DONE) && fault_r;
     cur_q         = q_r;
     idle          = (state == S_IDLE);
   end
@@ -239,6 +250,7 @@ module VX_cp_dcr_proxy
 
 `ifndef VX_CFG_CHECKER_ENABLE
   `UNUSED_VAR (setup_seq)
+  `UNUSED_VAR (setup_refused)
 `endif
 
 endmodule : VX_cp_dcr_proxy

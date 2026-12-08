@@ -25,6 +25,7 @@ module VX_cp_dcr_proxy_top
   output wire                          idle,
   input  wire [$bits(cmd_t)-1:0]       cmd_packed,
   output wire                          done,
+  output wire                          fault,
 
   output wire [`VX_DCR_DATA_BITS-1:0]  last_rsp_data,
   output wire                          rsp_update,
@@ -60,6 +61,7 @@ module VX_cp_dcr_proxy_top
     .idle           (idle),
     .cmd            (cmd_typed),
     .done           (done),
+    .fault          (fault),
     .last_rsp_data  (last_rsp_data),
     .rsp_update     (rsp_update),
     .cur_q          (cur_q),

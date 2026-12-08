@@ -55,7 +55,9 @@ module VX_cp_axil_regfile_top
   output wire [NUM_QUEUES*$bits(cpe_state_t)-1:0] q_state_packed,
   output wire [NUM_QUEUES-1:0]                     q_reset_pulse,
   // One-cycle acknowledge that a CPE actually cleared; zeroes tail + enable.
-  input  wire [NUM_QUEUES-1:0]                     q_clear_ack
+  input  wire [NUM_QUEUES-1:0]                     q_clear_ack,
+  // Q_ERROR write-1-to-clear pulses on queue 0, counted.
+  output wire [7:0]                                q0_err_clear_cnt
 );
 
   VX_cp_axil_s_if #(.ADDR_W(ADDR_W)) s_if ();
@@ -102,6 +104,7 @@ module VX_cp_axil_regfile_top
   endgenerate
 
   wire q_clear_ack_arr [NUM_QUEUES];
+  wire q_err_clear_arr [NUM_QUEUES];
   wire [31:0] zero_arr  [NUM_QUEUES];
   for (genvar i = 0; i < NUM_QUEUES; ++i) begin : g_zero
     assign zero_arr[i] = 32'd0;
@@ -122,7 +125,20 @@ module VX_cp_axil_regfile_top
     .q_reset_pulse  (q_reset_arr),
     .dbg_host_w_counts (32'd0),
     .dbg_host_r_counts (32'd0),
-    .q_clear_ack    (q_clear_ack_arr)
+    .q_clear_ack    (q_clear_ack_arr),
+    .q_err_clear    (q_err_clear_arr)
   );
+
+  reg [7:0] err_clear_cnt;
+  always @(posedge clk) begin
+    if (reset)
+      err_clear_cnt <= '0;
+    else if (q_err_clear_arr[0])
+      err_clear_cnt <= err_clear_cnt + 8'd1;
+  end
+  assign q0_err_clear_cnt = err_clear_cnt;
+  for (genvar i = 1; i < NUM_QUEUES; ++i) begin : g_unused_clr
+    `UNUSED_VAR (q_err_clear_arr[i])
+  end
 
 endmodule : VX_cp_axil_regfile_top

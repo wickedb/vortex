@@ -36,7 +36,9 @@
 //     +0x20 Q_TAIL_LO       WO staging
 //     +0x24 Q_TAIL_HI       WO staging + atomic commit pulse
 //     +0x28 Q_SEQNUM        RO  latest retired seqnum (mirrors cmpl slot)
-//     +0x2C Q_ERROR         RO  per-queue error word
+//     +0x2C Q_ERROR         RW1C bit0 = setup fault: a checker COMMIT was
+//                                refused and the queue's later commands are
+//                                retired unexecuted; writing 1 acknowledges
 //
 // Atomic-tail rule: the host writes Q_TAIL_LO into a staging register
 // *without* advancing q_state.tail, then writes Q_TAIL_HI which stages
@@ -78,6 +80,8 @@ module VX_cp_axil_regfile
 
   // One-cycle reset pulse per queue when the host writes Q_CONTROL.reset.
   output logic                      q_reset_pulse [NUM_QUEUES],
+  // One-cycle pulse per queue when the host writes 1 to Q_ERROR bit 0.
+  output logic                      q_err_clear   [NUM_QUEUES],
 
   // AFU host-port drain counters, read-only at global 0x30/0x34 (block 0x30
   // fully padded). Debug visibility for the staged-readback investigation:
@@ -244,7 +248,7 @@ module VX_cp_axil_regfile
         6'h20: return r_tail_lo_staging[qid];     // WO; readback for debug
         6'h24: return r_tail[qid][63:32];         // returns currently committed HI
         6'h28: return q_seqnum[qid][31:0];        // RO mirror
-        6'h2C: return q_error[qid];               // RO
+        6'h2C: return q_error[qid];               // RW1C
         6'h30: return last_dcr_rsp[qid];          // RO — this queue's last CMD_DCR_READ response
         6'h34: return dcr_blocked[qid];           // RO — this queue's refused checker-window reads
         default: return 32'h0;
@@ -358,11 +362,15 @@ module VX_cp_axil_regfile
         r_tail[i]            <= '0;
         r_tail_lo_staging[i] <= '0;
         q_reset_pulse[i]     <= 1'b0;
+        q_err_clear[i]       <= 1'b0;
       end
     end else begin
-      // Default the pulse low every cycle; the commit path below
-      // overrides it for the one cycle when reset is requested.
-      for (int i = 0; i < NUM_QUEUES; ++i) q_reset_pulse[i] <= 1'b0;
+      // Default the pulses low every cycle; the commit path below
+      // overrides them for the one cycle when one is requested.
+      for (int i = 0; i < NUM_QUEUES; ++i) begin
+        q_reset_pulse[i] <= 1'b0;
+        q_err_clear[i]   <= 1'b0;
+      end
 
       // Applied before the host write below so a same-cycle write wins; the
       // host cannot legitimately be arming a queue it is also resetting.
@@ -399,6 +407,7 @@ module VX_cp_axil_regfile
               // Atomic tail commit: latch staging:hi -> tail
               r_tail[qid] <= {wr_data_buf, r_tail_lo_staging[qid]};
             end
+            6'h2C: if (wr_data_buf[0]) q_err_clear[qid] <= 1'b1;
             default: ;
           endcase
         end

@@ -59,6 +59,7 @@ module VX_cp_engine_top
   input  wire                          kmu_done_i,
   input  wire                          dma_done_i,
   input  wire                          dcr_done_i,
+  input  wire                          dcr_fault_i,
   input  wire                          event_done_i,
 
   // Retirement.
@@ -72,7 +73,10 @@ module VX_cp_engine_top
   output wire [63:0]                   profile_slot,
   // Queue reset: clear zeroes the retire counter; idle says when that is safe.
   input  wire                          clear,
-  output wire                          idle
+  output wire                          idle,
+  // Sticky setup error: a refused claim holds the queue until err_clear.
+  input  wire                          err_clear,
+  output wire                          faulted
 );
 
   // ---- Wrap cmd_in_packed back into cmd_t for the engine ----------------
@@ -130,6 +134,7 @@ module VX_cp_engine_top
     .kmu_done_i    (kmu_done_i),
     .dma_done_i    (dma_done_i),
     .dcr_done_i    (dcr_done_i),
+    .dcr_fault_i   (dcr_fault_i),
     .event_done_i  (event_done_i),
     .retire_evt    (retire_evt),
     .retire_seqnum (retire_seqnum),
@@ -139,6 +144,8 @@ module VX_cp_engine_top
     .end_evt       (end_evt),
     .profile_slot  (profile_slot),
     .clear         (clear),
+    .err_clear     (err_clear),
+    .faulted       (faulted),
     .idle          (idle)
   );
 
