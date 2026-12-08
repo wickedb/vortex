@@ -35,8 +35,7 @@ file records the results, what was different from the handoff, and how to get
 Whole chip: full 133,649 LUTs and 1,754 RAMB36 (81%); plain 126,785 LUTs and
 1,722 RAMB36. Most of the whole-chip block RAM is the board's memory windows.
 SmartConnect differs by 8 LUTs between the builds, so the harness is the same.
-The split per component (L2, L3, sockets, checkers) still has to be taken from
-`utilization_impl.rpt`.
+The split per component (L2, L3, sockets, checkers) is in `area_analysis.md`.
 
 Reports, per tree, in `build_{full,plain}/hw/syn/xilinx/vcu118/` on the
 licensed machine: `utilization_synth.rpt`, `utilization_impl.rpt`,

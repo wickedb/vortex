@@ -3,7 +3,7 @@
 Does the memory checker change the critical path? This is a preliminary
 answer from three VCU118 implementation runs. They have the same RTL, tools,
 directives and 100 MHz constraint, and differ only in the checker
-configuration. Area is not covered here; see `vcu118_bringup_machine.md`.
+configuration. Area is not covered here; see `area_analysis.md`.
 
 ## 1. Summary
 
