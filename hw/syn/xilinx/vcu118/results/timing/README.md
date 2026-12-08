@@ -35,3 +35,28 @@ In plain, the 6 checker/label paths all pass through one register,
 register that holds a constant when there is no checker
 (`perf_analysis_prelim.md` §4, note 1). The worst of the six has +2.85 ns
 of slack.
+
+## After the setup-path fix (`rtl-freeze-2026-12-08`)
+
+The `_f4` files are the same analysis on the four builds at the fix tag
+(`../synth/*_f4`, checkpoint SHA-256 in `../synth/README.md`), run on
+8 Dec 2026 with the same `vx_paths.tcl`:
+
+| | plain_f4 | full_f4 | enforce_f4 | enforcent_f4 |
+|---|---|---|---|---|
+| Worst Vortex path, slack | +2.091 ns | +1.594 ns | +0.838 ns | +0.864 ns |
+| Median slack of the 1,000 | 2.939 ns | 2.349 ns | 2.601 ns | 1.965 ns |
+| Checker/label paths among the 1,000 | 0 | 63 | 0 | 1 |
+| Worst slack into or out of `chk_inst` | no cells | +2.323 ns | +3.113 ns | +2.475 ns |
+| Worst slack into or out of label cells | +5.101 ns | +2.700 ns | +2.951 ns | +3.219 ns |
+
+The 63 paths in full_f4 all run from the checker's pending-FIFO state to
+the check stage (`s1_data`), +2.323 to +2.549 ns; the one in enforcent_f4
+is the L1 memory arbiter's `scrubbed_r`, +1.988 ns.
+
+Also:
+
+| File | What |
+|---|---|
+| `fix_cells.tcl`, `fix_cells_{full,enforce}_f4.txt` | worst slack from and to the registers the fix adds (`seq_r`, `refused_r`, `ins_iss`) and the pending FIFO, and to any `*ctrl*setup*` register (there are none: the control block reads the checker's outputs directly) |
+| `power.tcl`, `power_{plain,enforce}_f4.rpt`, `…_hier.rpt` | `report_power` on the routed checkpoint with default (vectorless) activity: the tool's estimate only, see `perf_analysis_prelim.md` §5 |
