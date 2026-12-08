@@ -285,12 +285,12 @@ still carries its own owner's policy.
 
 **What "fail closed" means here, exactly.** A refused claim does not lock its
 buffer — it means no policy was installed, so `bufB` falls to the boot default
-(`OWNER_ANY`, R|W) and is simply **unprotected**. A host that ignores
-`claims_aliased` therefore ends up with a buffer it believes is protected and
-is not. The counter is the only signal, which is why it is in the dump and why
-the regression asserts the unprotected read rather than pretending it denies.
-Making the refusal itself unforgeable to the tenant is the authorship problem
-(`PROJECT.md` §10, item #4b), not this one.
+(`OWNER_ANY`, R|W) and is simply **unprotected**. The issuer is told: the
+refusal is the commit's outcome (`setup_refused`), which stops its queue
+(`Q_ERR_SETUP_REFUSED`) until the host acknowledges, and the runtime returns
+`VX_ERR_SETUP_REFUSED`. The regression acknowledges and carries on on
+purpose, and asserts the unprotected read rather than pretending it denies.
+A host that does the same ends up with a buffer it believed it protected.
 
 ## The setup channel, and what is *not* part of it
 
@@ -346,6 +346,14 @@ remains — a DCR write is still `{addr, value}` on a broadcast bus with no
 requester identity, so the checker still cannot distinguish an owner
 re-claiming its own buffer from a second tenant claiming it over the ring. See
 `PROJECT.md` §10.
+
+**Outcomes go back on the same channel.** Every COMMIT and LEAVE resolves once,
+to its issuer: `MemChecker::setup_seq(i)` counts issuer *i*'s resolved
+operations (mod 4) and `setup_refused(i)` says whether the latest installed
+nothing, as `VX_checker_dcr`'s ports do. The CP (`vortex_setup_write` in
+`sim/common/cmd_processor.h`) retires such a write only with its outcome, and
+a refused COMMIT stops the queue (`Q_ERR_SETUP_REFUSED`) until the host
+writes the bit back. The regression is `tests/regression/squat`.
 
 ## Environment variables
 
