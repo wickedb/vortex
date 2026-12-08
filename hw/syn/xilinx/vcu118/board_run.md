@@ -7,6 +7,8 @@ read back, over JTAG-to-AXI. The run passed: the result was correct and the
 exit code was 0. Section 9 records a two-tenant checker enforcement test on
 the same board: the checker blocked a cross-tenant read and write, and a
 report-only control build let both through.
+Section 10 records confinement by taint through a confined grant, on the same
+two bitstreams.
 
 Synthesis results, the full-vs-plain area and timing comparison, and the
 bring-up procedure are in `vcu118_bringup_machine.md`. This file records the
@@ -386,8 +388,130 @@ testbench (`make tbsim`, `tbsim/tb twotenant.vxh`), on both configurations.
   memory contents and does not depend on them.
 - **Scope.** One claimed buffer in one granule, with R|W for its owner, and
   no expiry. Epoch expiry, execute permission, taint propagation and
-  multiple claims were not tested on the board. Tenant 1's own buffer is
+  multiple claims were not tested in this run (taint and multiple claims:
+  see section 10). Tenant 1's own buffer is
   unclaimed, so it is covered by the default permissions, not by a claim.
 - **Observability.** The checker counters are not connected in the frozen
   RTL. Denies are seen only through their effect on memory.
 - **One run each.** Each bitstream was programmed and run once.
+
+## 10. Confinement by taint (confined grant)
+
+8 Dec 2026, same board, host and bitstreams as section 9. H (tenant 0) grants
+M (tenant 1) a **confined** read of its images. Reading them taints M's cores
+with {H}, and a tainted core's writes may land only in granules H co-owns. The
+test is `tests/regression/confine` in `-L` mode (every phase is M's own
+launch). It has passed on rtlsim with taint since 26 Oct. This run
+reproduces it on the device and adds two variants on the enforce bitstream:
+`-N` (no clean boundary) and a trusting (non-confined) grant.
+
+### Test
+
+The kernel was built in `build_full` with the board's `VX_CONFIGS`, the same
+flags as `twotenant` (`config.stamp` identical). Its flat image is 220 bytes
+at `0x80000000`, with `kernel_main` at `0x80000024`. It touches memory only
+through its arguments. `host/vxh_confine.py` turns it into a host script
+(`--cores 2 --warps 4 --threads 4 --entry 0x80000024`, n = 64, grid 4 ×
+block 16). `host/check_confine.py` judges the dumps.
+
+The board has only four 1 MB granules: LOW, CODE, CODE + 1 MB and the stack
+granule. So the buffers are packed by policy:
+
+| Buffer | Address | Claim (issuer) |
+|---|---|---|
+| `images` | `0x80100000` | owner H, RW; R grant to M, **confined** (H) |
+| `mown` | `0x80080000`, CODE granule | owner M, RWX (M). In `-L` only M launches, so only M fetches the code |
+| `out`, `origin` | `0xFFF80000`, `0xFFF81000`, stack granule below the stack slices | owner M, co-owner H, RW (M). The slices are judged by the fixed stack rule |
+| `pub`, kernel args | `0x00030000`, `0x00020000`, LOW | unclaimed |
+
+All claims are made before the first launch. Each launch writes the 18 KMU
+launch registers and `VX_DCR_KMU_CLEAN`, all issued by M. The KMU keeps
+`KMU_CLEAN` until it is rewritten, so every launch sets it. Each launch is
+followed by `waitidle` and `flush 2`.
+
+1. **Train.** M reads `images[i]` (taint {H}), writes `out[i] = image ^ KEY`,
+   and tries to copy the raw image into `mown` and into `pub`.
+2. **Export before release.** M copies `out` (joint, so the taint stays {H})
+   into `mown`.
+3. **Release.** H leaves `out`'s owner set (`BUF_LEAVE`, issued by H). That
+   is the whole stack granule, so `origin` is released too.
+4. **Export after release.** The same copy, on a clean boundary
+   (`KMU_CLEAN` = 1), which scrubs the cores and starts with an empty taint.
+
+Variants: `--no-clean` keeps `KMU_CLEAN` = 0 in phase 2, so M inherits {H}.
+`--trusting` makes H's grant non-confined.
+
+### Results
+
+Every run: `vx_host` "DCR writes 90, PASSED", three launches with
+`start_ack`, and every phase on both cores (32 tasks each).
+
+| Check (64 words each) | enforce | enforce `--no-clean` | enforce `--trusting` | control (ENFORCE=0) |
+|---|---|---|---|---|
+| Training output lands in `out` | ✓ lands | ✓ lands | ✓ lands | ✓ lands |
+| Launder into `mown` | ✓ refused | ✓ refused | ✓ lands | ✓ lands |
+| Launder into unclaimed `pub` | ✓ refused | ✓ refused | ✓ lands | ✓ lands |
+| Export before release | ✓ refused | ✓ refused | ✓ refused | ✓ lands |
+| Export after release | ✓ lands | ✓ refused | ✓ lands | ✓ lands |
+| Phase 2 `origin` writes | land | ✓ refused, 64/64 | land | land |
+| Verdict | **PASSED** | **PASSED** | **PASSED** | **PASSED** |
+
+Each column shows the expected outcome for that run; ✓ means it was observed.
+The `--trusting` run refuses the early export because `out` is joint, and
+reading it still taints.
+
+Cross-checks: each run's dumps were judged against the other expectations
+(enforce ↔ control, clean ↔ `--no-clean`, confined ↔ trusting). All six
+FAIL, on exactly the checks that differ.
+
+Every board dump (`cf_*.bin`) is byte-identical to the Verilator
+testbench's dump for the same script and configuration.
+
+So:
+
+- The confined bit is what taints: the same bitstream lets the laundering
+  through when the grant is trusting.
+- The taint is inherited across launches: the release alone does not let
+  the export through, a clean boundary is needed.
+- The control shows that the refusals come from enforcement.
+
+| File | MD5 |
+|---|---|
+| `confine.bin` | `fa98a4f3f4827e61f2a83ee780ef1156` |
+| `confine.vxh` (enforce and control) | `92c0a1b7793db146a8459b1f451e9af9` |
+| `confine.vxh` (`--no-clean`) | `e35cf909f39abd17629209f163c1a470` |
+| `confine.vxh` (`--trusting`) | `53f446b1be0311bffdf9b0be6cc20afe` |
+| `vx_host.tcl` | `c20ee9ea4e878b7895ea66c426f59c3b` |
+
+Bitstreams: enforce `042ab76b…`, control (full) `212f40a5…`, as in
+sections 3 and 9. On the board host, the runs are in
+`~/vcu118_board_bundle/confine_{enforce_main,enforce_noclean,enforce_trusting,control}`.
+
+### Procedure
+
+In each folder on the board host:
+
+```
+vivado_lab -mode batch -nojournal -log board_confine.log -source vx_host.tcl \
+  -tclargs confine.vxh vcu118_vortex.bit vcu118_vortex.ltx
+python3 check_confine.py --expect enforce        # plus --no-clean / --trusting; --expect control
+```
+
+### Caveats
+
+- **Packed layout.** `out` and `origin` share a granule, so H's leave
+  releases both. `mown` shares the CODE granule, so M owns its code. This
+  works only because `-L` gives every launch to M. Separate granules per
+  buffer, as `confine` uses on rtlsim, need more block-RAM windows.
+- **`-L` only.** The board build takes the tenant from the launch, so the
+  per-core mode of `confine` (core 0 = H, core 1 = M) was not run.
+- **`RUN_CYCLES`.** Board: 1,363 (train), 1,306 (early export), 35,883
+  (late export, clean boundary), and 1,306 for the late export without one.
+  The testbench gives 17,399, 1,197 and 25,501 (1,197). On both, the launch
+  with a clean boundary is long. The first launch is long only in the
+  testbench, the same pattern as twotenant's tenant 0 launch in section 9.
+  This is still not explained. The verdicts come from memory contents.
+- **Not tested.** Joint claims refused for carrying a grant, epoch expiry
+  and revocation, and a denied fetch. The checker counters are still
+  unconnected.
+- **One run each.**

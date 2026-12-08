@@ -81,6 +81,11 @@ is no FPU IP in this flow.
   `vecadd` passes with exit code 0. See `board_run.md`. On that board
   JTAG-to-AXI puts the first burst word rightmost; `vx_selftest`, which
   `board-run` calls first, detects this, so keep it as the first step.
+- **Checker on the board** (`board_run.md` §9, §10): two-tenant
+  enforcement (`host/vxh_twotenant.py`) and confinement by taint through a
+  confined grant (`host/vxh_confine.py`, `-L` mode, with `--no-clean` and
+  `--trusting` variants) pass on the enforce bitstream, and the control
+  bitstream leaks as expected.
 - The COE preload of the CODE window is set in the block design but not
   confirmed on hardware: the board run reloads the kernel over JTAG
   (`load`), the primary path.
