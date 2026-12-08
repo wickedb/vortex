@@ -48,6 +48,17 @@ void enqueue_claim(vx_queue_h q, uint64_t base, uint64_t bytes,
     CHECK(vx_enqueue_dcr_write(q, DCR_CHECKER_BUF_EPOCH,  epoch,           0, nullptr, nullptr));
     CHECK(vx_enqueue_dcr_write(q, DCR_CHECKER_BUF_COMMIT, 1,               0, nullptr, nullptr));
 }
+
+// The queue's refused claim must be reported; then acknowledge it.
+void expect_refused(vx_queue_h q) {
+    vx_result_t r = vx_queue_finish(q, VX_TIMEOUT_INFINITE);
+    if (r != VX_ERR_SETUP_REFUSED) {
+        std::fprintf(stderr, "FAIL: the refused claim was not reported (finish returned %s)\nFAILED!\n",
+                     vx_result_string(r));
+        std::exit(1);
+    }
+    CHECK(vx_queue_clear_error(q));
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -137,6 +148,9 @@ int main(int argc, char** argv) {
     // with the first in a one-entry store and must be refused whole.
     enqueue_claim(q, bufA_base, used_size, 0, CHECKER_PERM_R | CHECKER_PERM_W, 0, GRANT_NO_EXPIRY);
     enqueue_claim(q, bufB_base, used_size, 0, CHECKER_PERM_R | CHECKER_PERM_W, CHECKER_PERM_R, GRANT_NO_EXPIRY);
+    // The host is told, and carries on knowingly to record what the refusal
+    // leaves behind.
+    expect_refused(q);
 
     uint32_t grid[1], block[1];
     CHECK(vx_device_max_occupancy_grid(dev, 1, &num_points, grid, block));

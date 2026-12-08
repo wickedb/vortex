@@ -36,9 +36,10 @@
 // inaccessible; it means no policy was installed, so bufB falls to the boot
 // default (OWNER_ANY, R|W) and is simply unprotected — readable by core 1 for
 // that reason rather than by the grant that was refused. Fail-closed here
-// means "the claim does not take effect", not "the buffer is locked", so a
-// host that ignores claims_aliased ends up with an unprotected buffer it
-// believes is protected. Stated in sim/simx/sec/README.md §5.
+// means "the claim does not take effect", not "the buffer is locked". The
+// queue reports the refusal (VX_ERR_SETUP_REFUSED) and holds its later
+// commands until the host acknowledges; this test acknowledges and carries on
+// on purpose. Stated in sim/simx/sec/README.md §5.
 //
 // How to re-verify that this test has teeth. Neuter the tag in
 // mem_checker.cpp — make header_for() return entry.header whenever
