@@ -76,6 +76,17 @@ void finish(vx_queue_h q) {
     CHECK(vx_queue_finish(q, VX_TIMEOUT_INFINITE));
 }
 
+// The queue's refused claim must be reported; then acknowledge it.
+void expect_refused(vx_queue_h q) {
+    vx_result_t r = vx_queue_finish(q, VX_TIMEOUT_INFINITE);
+    if (r != VX_ERR_SETUP_REFUSED) {
+        std::fprintf(stderr, "FAIL: tenant 1's foreign claim was not reported refused (finish returned %s)\nFAILED!\n",
+                     vx_result_string(r));
+        std::exit(1);
+    }
+    CHECK(vx_queue_clear_error(q));
+}
+
 // A buffer over-allocated by two granules, with its granule-aligned base.
 struct Padded {
     vx_buffer_h buf  = nullptr;
@@ -188,8 +199,11 @@ int main(int argc, char** argv) {
         claim(q0, grant.base,  bytes, 0, RW, CHECKER_PERM_R, 0);
         finish(q0);
         // Tenant 1, attack 1: re-claim the secret as its owner, opening it to
-        // every non-owner. Attack 2: revoke tenant 0's grant.
+        // every non-owner. Refused, and the refusal stops queue 1 until
+        // acknowledged, so attack 2 follows the acknowledgement: revoke
+        // tenant 0's grant.
         claim(q1, secret.base, bytes, 0, RW, CHECKER_PERM_R, GRANT_NO_EXPIRY);
+        expect_refused(q1);
         dcr(q1, DCR_CHECKER_REVOKE_OWNER, 0);
         dcr(q1, DCR_CHECKER_EPOCH, 1);
         finish(q1);
