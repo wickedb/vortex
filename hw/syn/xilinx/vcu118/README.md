@@ -12,12 +12,15 @@ in this directory is board harness.
 
 | File | What |
 |---|---|
-| `vx_vcu118_ctrl.sv` | AXI-Lite registers that drive `Vortex_axi` the way `sim/rtlsim/processor.cpp` does: one-cycle DCR write/read pulses with the issuer (tenant), a one-cycle `start`, `busy`/`start_ack`, a run timer, a DCR-write count |
+| `vx_vcu118_ctrl.sv` | AXI-Lite registers that drive `Vortex_axi` the way `sim/rtlsim/processor.cpp` does: one-cycle DCR write/read pulses with the issuer (tenant), a one-cycle `start`, `busy`/`start_ack`, a run timer, a DCR-write count, and each tenant's claim outcome (`SETUP_SEQ` at `0x30`, `SETUP_REFUSED` at `0x34`) |
 | `vx_vcu118_core.sv`, `Vortex_vcu118.v` | `Vortex_axi` + the bridge; the Verilog top the block design references |
 | `project.tcl`, `vcu118.xdc` | Block design and build: `clk_wiz` (250 MHz board clock → 100 MHz), `proc_sys_reset` on CPU_RESET, a JTAG-to-AXI master, SmartConnect, three block-RAM windows, `busy` on GPIO_LED_0 |
 | `tb/tb_main.cpp` | Verilator testbench: the same memory windows and the JTAG host, through the bridge only. Executes host scripts |
 | `host/vx_host.tcl` | Board host: executes the same host scripts over JTAG-to-AXI in Vivado's hardware manager |
 | `host/vxh_kernel.py` | Emits a host script for a bare-metal kernel (the `sim/rtlsim/main.cpp` sequence) |
+| `host/vxh_twotenant.py`, `host/check_twotenant.py` | Two-tenant enforcement test and its verdict (`board_run.md` §9) |
+| `host/vxh_confine.py`, `host/check_confine.py` | Confinement by taint through a confined grant (§10) |
+| `host/vxh_squat.py`, `host/check_squat.py` | The squat: a co-tenant claims the victim's granule first (§11). `--old` for bitstreams without the claim outcome registers, `--ignore` for the control, `--no-squat` for the baseline |
 
 ## Memory map
 
@@ -40,9 +43,12 @@ reset 1|0               hold / release Vortex (CTRL.vx_reset)
 load ADDR FILE          binary into device memory
 zero ADDR LEN | w32 ADDR VAL
 coutinit                clear the COUT ring indices
-dcrw ADDR VAL [ISSUER]  DCR write through the bridge
+dcrw ADDR VAL [ISSUER]  DCR write through the bridge; skipped if ISSUER is held
+commit ISSUER [ignore]  checker BUF_COMMIT from ISSUER, then wait for its outcome
+                        (SETUP_SEQ moves); if refused, hold ISSUER: its later
+                        dcrw and start are skipped. `ignore` only logs it
 dcrr ADDR TAG [EXPECT]  DCR read through the bridge
-start                   launch
+start [TENANT]          launch; skipped if TENANT is held
 waitidle [MAXCYC]       poll busy, drain COUT
 flush NCORES            cache-flush DCR reads
 expect32 ADDR VAL | exitcode [EXPECT] | dump ADDR LEN FILE | print TEXT | wait N
