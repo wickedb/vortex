@@ -103,6 +103,17 @@ void dcr(vx_queue_h q, uint32_t addr, uint32_t value) {
 
 void finish(vx_queue_h q) { CHECK(vx_queue_finish(q, VX_TIMEOUT_INFINITE)); }
 
+// A refused claim stops its queue until acknowledged: true if q was told.
+bool told_refused(vx_queue_h q) {
+    vx_result_t r = vx_queue_finish(q, VX_TIMEOUT_INFINITE);
+    if (r != VX_ERR_SETUP_REFUSED) {
+        CHECK(r);
+        return false;
+    }
+    CHECK(vx_queue_clear_error(q));
+    return true;
+}
+
 // Every staged register on every claim: staged values persist across commits.
 void claim(vx_queue_h q, uint32_t base, uint32_t owner, uint32_t joint,
            uint32_t grant, uint32_t grantee, uint32_t confined) {
@@ -684,7 +695,8 @@ int main(int argc, char** argv) {
         phase_writes = dcr_writes;
         claim(qa, OUT1_ADDR, A, 0, CHECKER_PERM_R, C, 1);  // A: owner set {A} != {A, B}
         claim(qb, OUT1_ADDR, B, 1u << A, CHECKER_PERM_R, C, 1);   // B: grant on a joint granule
-        finish(qa); finish(qb);
+        expect(told_refused(qa), "A grants the joint intermediate: refused, A told");
+        expect(told_refused(qb), "B grants the joint intermediate: refused, B told");
         dcr_writes = phase_writes;          // refused attempts are not the pattern's cost
         launch(qc, sc.kern, copy_args(OUT1_ADDR, OWN2_ADDR, img_words, 64), 64);
         expect(leaked(download(qc, b_cown, img_words), images.data(), img_words) == 0,
