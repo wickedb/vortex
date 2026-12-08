@@ -26,7 +26,7 @@ also in `vcu118_bringup_machine.md`.
   sockets. Taint itself is cheap. What it costs is the wider memory
   attributes it rides on, which show up as flip-flops in every queue and
   crossbar of the hierarchy.
-- **Enforce − full: +3,571 LUTs (+3.2%), +347 FFs, no memory.** About 94% of
+- **Enforce − full: +3,572 LUTs (+3.2%), +345 FFs, no memory.** About 94% of
   it (+3,368 LUTs) is in the L2, where a denied read must return a poison
   word on two 512-bit response paths in each of the 4 banks. L3 enforcement
   costs only +82 LUTs, because L3 judges only writes, and a denied write

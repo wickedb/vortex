@@ -109,7 +109,7 @@ Post-route on `xcvu9p-flga2104-2L-e`, Vivado 2023.1, 100 MHz target:
 | | |
 |---|---|
 | Timing | WNS +0.569 ns, TNS 0, WHS +0.009 ns; all constraints met |
-| `vortex` subtree | 111,608 LUTs, 13,956 LUTRAM, 141,215 FFs, 856 RAMB36, 138 RAMB18, 32 DSP |
+| `vortex` subtree (Vortex IP, with the harness control block) | 111,608 LUTs, 13,956 LUTRAM, 141,215 FFs, 856 RAMB36, 138 RAMB18, 32 DSP |
 | Whole chip | 133,649 LUTs (11.3%), 177,765 FFs, 1,754 RAMB36 (81.2%), 139 RAMB18, 32 DSP |
 | Routing / DRC | 285,017 nets fully routed, 0 errors; no critical or error DRCs |
 
@@ -316,12 +316,14 @@ Built with the same tools, directives and 100 MHz clock as the full build.
 | | full (control) | enforce |
 |---|---|---|
 | WNS (100 MHz) | +0.569 ns | +0.559 ns |
-| Vortex LUTs | 111,608 | 115,179 (+3.2 %) |
-| Vortex FFs | 141,215 | 141,562 (+0.2 %) |
-| Vortex RAMB36 / RAMB18 / DSP | 856 / 138 / 32 | 856 / 138 / 32 |
+| Vortex IP LUTs | 111,608 | 115,179 (+3.2 %) |
+| Vortex IP FFs | 141,215 | 141,562 (+0.2 %) |
+| Vortex IP RAMB36 / RAMB18 / DSP | 856 / 138 / 32 | 856 / 138 / 32 |
 | Routing, DRC | fully routed; advisories only | fully routed; advisories only |
 
-The extra LUTs were not traced cell by cell. `ENFORCE` adds the poison
+The Vortex IP includes the harness control block; `area_analysis.md`
+section 3 gives Vortex alone (enforce − plain: +9.8% LUTs, +4.5% FFs). The
+extra LUTs were not traced cell by cell. `ENFORCE` adds the poison
 and drop logic in the checker and, through `LABEL_ENFORCE`, in the labeled
 caches.
 

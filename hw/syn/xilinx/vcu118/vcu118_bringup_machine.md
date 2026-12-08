@@ -24,7 +24,9 @@ file records the results, what was different from the handoff, and how to get
 | Routing | 285,017 nets, 0 errors | 269,524 nets, 0 errors |
 | DRC | 0 critical or error | 0 critical or error |
 
-`vortex` subtree, post-route:
+`vortex` subtree, post-route. This is the board's Vortex IP: Vortex, its AXI
+adapter and the harness control block. For Vortex alone, without the
+control block, use `area_analysis.md` section 3 (+6.4% LUTs for full).
 
 | | LUTs | LUTRAM | FFs | RAMB36 | RAMB18 | DSP |
 |---|---|---|---|---|---|---|
