@@ -1,25 +1,31 @@
 # VCU118: area of the memory checker, by component
 
+RTL: `rtl-freeze-2026-12-08`, the setup-path fix. Builds of 8 Dec 2026.
+The numbers from the earlier tag, `rtl-freeze-2026-12-04` (builds of
+4–8 Dec), are kept as "before the fix" rows, and section 8 gives the
+difference.
+
 Where does the checker's extra area go? This breaks the area difference
 between the plain, full and enforce VCU118 builds down by hardware component
-and by mechanism. A fourth build, enforce without taint, measures what
-confinement by taint costs on its own. All numbers are from the post-route hierarchical utilization
+and by mechanism. A fourth build, enforcent (enforce without taint),
+measures what confinement by taint costs on its own. All numbers are from the post-route hierarchical utilization
 reports. Timing is covered in `perf_analysis_prelim.md`, and the totals are
 also in `vcu118_bringup_machine.md`.
 
 ## 1. Summary
 
-- **Full − plain: +6,677 LUTs (+6.4%), +5,767 FFs (+4.3%), +412 LUTRAM,
+- **Full − plain: +6,789 LUTs (+6.5%), +6,042 FFs (+4.5%), +414 LUTRAM,
   +32 RAMB36, +32 RAMB18, 0 DSP** for Vortex: `Vortex_axi`, which is
   Vortex and its AXI adapter, without the board harness. **Enforce − plain:
-  +10,249 LUTs (+9.8%).** The board's Vortex IP also contains the harness
-  control block. Its DCR issuer register exists only with the checker
-  (+176 LUTs), so the IP figures are slightly higher: +6.5% for full and
-  +10.0% for enforce (section 3).
+  +10,234 LUTs (+9.8%), +6,347 FFs (+4.7%).** The board's Vortex IP also
+  contains the harness control block. Its DCR issuer register and the two
+  setup-outcome registers exist only with the checker (+204 LUTs), so the
+  IP figures are slightly higher: +6.7% for full and +9.9% for enforce
+  (section 3).
 - **About 30% of the extra LUTs are the checker units themselves**
-  (+2,055 LUTs). The rest is spread across the memory hierarchy: the
-  labeled L2 (+1,888 LUTs), the memory side below L3 (+1,775 LUTs), and the
-  sockets (+851 LUTs).
+  (+2,100 LUTs). The rest is spread across the memory hierarchy: the
+  labeled L2 (+1,886 LUTs), the memory side below L3 (+1,835 LUTs), and the
+  sockets (+859 LUTs).
 - **The block RAM is fully accounted for.** The 32 RAMB36 are the
   checkers' header stores (16) and the L3's line labels (16). The 32 RAMB18
   are the L2's line labels. No other component adds block RAM.
@@ -27,33 +33,45 @@ also in `vcu118_bringup_machine.md`.
   sockets. Taint itself is cheap. What it costs is the wider memory
   attributes it rides on, which show up as flip-flops in every queue and
   crossbar of the hierarchy.
-- **Taint, measured: +938 LUTs (+0.9%), +1,043 FFs (+0.8%), +144 LUTRAM,
-  no block RAM** (enforce − notaint, section 7). That is 9% of the
+- **Taint, measured: +871 LUTs (+0.8%), +1,047 FFs (+0.8%), +144 LUTRAM,
+  no block RAM** (enforce − enforcent, section 7). That is 9% of the
   enforce build's overhead. It sits where the 8-bit taint field travels:
-  the L1s and their memory arbiters (+453 LUTs) and the L2 (+504 LUTs),
+  the L1s and their memory arbiters (+415 LUTs) and the L2 (+449 LUTs),
   which checks that writes are covered and computes the contributor masks.
-  Without taint, the checker with enforcement adds +9,311 LUTs (+8.9%).
-- **Enforce − full: +3,572 LUTs (+3.2%), +345 FFs, no memory.** About 94% of
-  it (+3,368 LUTs) is in the L2, where a denied read must return a poison
+  Without taint, the checker with enforcement adds +9,363 LUTs (+8.9%).
+- **Enforce − full: +3,445 LUTs (+3.3%), +305 FFs, no memory.** About 96% of
+  it (+3,308 LUTs) is in the L2, where a denied read must return a poison
   word on two 512-bit response paths in each of the 4 banks. L3 enforcement
-  costs only +82 LUTs, because L3 judges only writes, and a denied write
+  costs only +20 LUTs, because L3 judges only writes, and a denied write
   is dropped through a 1-bit pipeline register.
+- **The setup-path fix costs little** (section 8): +27 FFs in checker[0]
+  for the per-issuer outcome registers and the installer's issuer field,
+  and about +30 LUTs in the harness control block for the two new read-only
+  registers. The measured totals move by more (full +254 LUTs, +281 FFs),
+  but most of that is Vivado's attribution and placement noise, which the
+  plain build, untouched by the fix, also shows (+142 LUTs), plus a copy of
+  checker[1]'s staging registers that synthesis no longer merges away.
+  No block RAM changes.
+- **Before the fix** (`rtl-freeze-2026-12-04`): full − plain was +6,677
+  LUTs (+6.4%) and +5,767 FFs (+4.3%); enforce − plain +10,249 LUTs
+  (+9.8%); taint (enforce − notaint) +938 LUTs (+0.9%) and +1,043 FFs.
+  Every percentage quoted in this summary is the same to within 0.2 points.
 
 Suggested wording: *"On the VCU118, the memory checker with taint and
-per-launch tenants adds 6.4% LUTs and 4.3% flip-flops to Vortex, and 32
+per-launch tenants adds 6.5% LUTs and 4.5% flip-flops to Vortex, and 32
 RAMB36 plus 32 RAMB18 of block RAM for the policy-header stores and the
 line labels in L2 and L3. Enforcement (poisoning denied reads, dropping
-denied writes) adds another 3.2% LUTs, almost all of it in the L2 read
-path. Confinement by taint accounts for 0.9% LUTs and 0.8% flip-flops of
+denied writes) adds another 3.3% LUTs, almost all of it in the L2 read
+path. Confinement by taint accounts for 0.8% LUTs and 0.8% flip-flops of
 this, and no block RAM."*
 
-All percentages are of plain Vortex. Section 8 lists what limits these numbers. Most important: each build was
+All percentages are of plain Vortex. Section 9 lists what limits these numbers. Most important: each build was
 implemented once, and logic attributed to a hierarchy can move across a
 boundary between builds.
 
 ## 2. Builds and source data
 
-The same three builds as `perf_analysis_prelim.md` §2: Vivado 2023.1,
+The same builds as `perf_analysis_prelim.md` §2: Vivado 2023.1,
 `xcvu9p-flga2104-2L-e`, default directives, 100 MHz, the same harness, and
 the base configuration of 2 cores, L2 + L3, F disabled.
 
@@ -62,18 +80,26 @@ the base configuration of 2 cores, L2 + L3, F disabled.
 | plain | none |
 | full | `CHECKER_ENABLE`, `CHECKER_TAINT_ENABLE`, `CHECKER_TENANT_FROM_LAUNCH` |
 | enforce | full + `CHECKER_ENFORCE=1` |
-| notaint | `CHECKER_ENABLE`, `CHECKER_TENANT_FROM_LAUNCH`, `CHECKER_ENFORCE=1`: enforce without `CHECKER_TAINT_ENABLE` |
+| enforcent | `CHECKER_ENABLE`, `CHECKER_TENANT_FROM_LAUNCH`, `CHECKER_ENFORCE=1`: enforce without `CHECKER_TAINT_ENABLE` |
 
 The plain → full step turns on the checker, taint and per-launch tenants
-together, and section 5 separates them by mechanism. The notaint build
-removes taint alone from enforce, so enforce − notaint measures taint
-(section 7). It was implemented on 8 Dec 2026 with the same inputs as
-enforce, and meets timing (WNS +0.479 ns). It was not run on the board.
+together, and section 5 separates them by mechanism. The enforcent build
+removes taint alone from enforce, so enforce − enforcent measures taint
+(section 7). It was not run on the board.
 
-Source: `utilization_impl.rpt` in each `build_{plain,full,enforce,notaint}/hw/syn/xilinx/vcu118/`
-(`report_utilization -hierarchical`, post-route). Hierarchy rows were
+All four were built on 8 Dec 2026 from `rtl-freeze-2026-12-08` (branch
+`setup-fix`; the build commits differ from the tag only in documentation).
+All meet timing at 100 MHz: WNS +0.629 (plain), +0.546 (full), +0.444
+(enforce), +0.605 ns (enforcent). The builds before the fix are the same
+configurations at `rtl-freeze-2026-12-04`; their enforce-without-taint
+build was called notaint.
+
+Source: `utilization_impl.rpt` of each build (`report_utilization
+-hierarchical`, post-route), checked in on branch `vcu118-kit` under
+`hw/syn/xilinx/vcu118/results/synth/<build>_f4/` (and `<build>/` for the
+builds before the fix). Hierarchy rows were
 summed per component. The components in section 4 add up to the IP total
-within 1 LUT, and exactly for FFs, LUTRAM and block RAM.
+within 4 LUTs and 2 FFs, and exactly for LUTRAM and block RAM.
 
 ## 3. Totals
 
@@ -82,30 +108,46 @@ These are the figures to quote as Vortex.
 
 | | LUTs | LUTRAM | FFs | RAMB36 | RAMB18 | DSP |
 |---|---|---|---|---|---|---|
-| Vortex, plain | 104,565 | 13,544 | 135,031 | 824 | 106 | 32 |
-| Vortex, full | 111,242 | 13,956 | 140,798 | 856 | 138 | 32 |
-| Vortex, enforce | 114,814 | 13,956 | 141,143 | 856 | 138 | 32 |
-| Vortex, notaint | 113,876 | 13,812 | 140,100 | 856 | 138 | 32 |
-| Δ full − plain | +6,677 (+6.4%) | +412 (+3.0%) | +5,767 (+4.3%) | +32 (+3.9%) | +32 (+30%) | 0 |
-| Δ enforce − plain | +10,249 (+9.8%) | +412 (+3.0%) | +6,112 (+4.5%) | +32 (+3.9%) | +32 (+30%) | 0 |
-| Δ enforce − full | +3,572 (+3.2%) | 0 | +345 (+0.2%) | 0 | 0 | 0 |
-| Δ notaint − plain | +9,311 (+8.9%) | +268 (+2.0%) | +5,069 (+3.8%) | +32 (+3.9%) | +32 (+30%) | 0 |
-| Δ enforce − notaint (taint) | +938 (+0.9%) | +144 (+1.1%) | +1,043 (+0.8%) | 0 | 0 | 0 |
+| Vortex, plain | 104,707 | 13,544 | 135,037 | 824 | 106 | 32 |
+| Vortex, full | 111,496 | 13,958 | 141,079 | 856 | 138 | 32 |
+| Vortex, enforce | 114,941 | 13,958 | 141,384 | 856 | 138 | 32 |
+| Vortex, enforcent | 114,070 | 13,814 | 140,337 | 856 | 138 | 32 |
+| Δ full − plain | +6,789 (+6.5%) | +414 (+3.1%) | +6,042 (+4.5%) | +32 (+3.9%) | +32 (+30%) | 0 |
+| Δ enforce − plain | +10,234 (+9.8%) | +414 (+3.1%) | +6,347 (+4.7%) | +32 (+3.9%) | +32 (+30%) | 0 |
+| Δ enforce − full | +3,445 (+3.3%) | 0 | +305 (+0.2%) | 0 | 0 | 0 |
+| Δ enforcent − plain | +9,363 (+8.9%) | +270 (+2.0%) | +5,300 (+3.9%) | +32 (+3.9%) | +32 (+30%) | 0 |
+| Δ enforce − enforcent (taint) | +871 (+0.8%) | +144 (+1.1%) | +1,047 (+0.8%) | 0 | 0 | 0 |
 
 Percentages are of plain Vortex, including the last row. As a share of the
-notaint build, taint is 0.8% of the LUTs.
+enforcent build, taint is 0.8% of the LUTs.
+
+Before the fix (`rtl-freeze-2026-12-04`), for comparison:
+
+| | LUTs | LUTRAM | FFs |
+|---|---|---|---|
+| Vortex, plain / full / enforce / notaint | 104,565 / 111,242 / 114,814 / 113,876 | 13,544 / 13,956 / 13,956 / 13,812 | 135,031 / 140,798 / 141,143 / 140,100 |
+| Δ full − plain | +6,677 (+6.4%) | +412 (+3.0%) | +5,767 (+4.3%) |
+| Δ enforce − plain | +10,249 (+9.8%) | +412 (+3.0%) | +6,112 (+4.5%) |
+| Δ enforce − full | +3,572 (+3.2%) | 0 | +345 (+0.2%) |
+| Δ enforce − notaint (taint) | +938 (+0.9%) | +144 (+1.1%) | +1,043 (+0.8%) |
+
+Block RAM and DSP are the same before and after the fix.
 
 The board's **Vortex IP** (`vx_vcu118_core`) adds the harness control block
-(`vx_vcu118_ctrl`): 190 LUTs and 399 FFs in plain, 366 LUTs and 415 FFs
-with the checker. The control block drives a DCR issuer register that
-Vortex uses only when the checker is built in, so in plain that logic is
-optimized away. That +176 LUTs is harness, not Vortex.
+(`vx_vcu118_ctrl`): 190 LUTs and 399 FFs in plain, 394–395 LUTs and 416
+FFs with the checker. The control block drives a DCR issuer register that
+Vortex uses only when the checker is built in, and reads back the
+checker's setup outcomes (`SETUP_SEQ` 0x30, `SETUP_REFUSED` 0x34), which
+are zero without it. In plain that logic is optimized away. That +204
+LUTs is harness, not Vortex (+176 before the fix, without the two
+registers).
 
 | | LUTs | FFs |
 |---|---|---|
-| Vortex IP, plain / full / enforce / notaint | 104,754 / 111,608 / 115,179 / 114,241 | 135,432 / 141,215 / 141,562 / 140,519 |
-| Δ full − plain | +6,854 (+6.5%) | +5,783 (+4.3%) |
-| Δ enforce − plain | +10,425 (+10.0%) | +6,130 (+4.5%) |
+| Vortex IP, plain / full / enforce / enforcent | 104,897 / 111,889 / 115,334 / 114,463 | 135,440 / 141,497 / 141,802 / 140,755 |
+| Δ full − plain | +6,992 (+6.7%) | +6,057 (+4.5%) |
+| Δ enforce − plain | +10,437 (+9.9%) | +6,362 (+4.7%) |
+| before the fix: Δ full − plain, Δ enforce − plain | +6,854 (+6.5%), +10,425 (+10.0%) | +5,783 (+4.3%), +6,130 (+4.5%) |
 
 Section 4 breaks down the Vortex IP delta, with the control block as its
 own row.
@@ -118,29 +160,35 @@ Measured as the whole XCVU9P, the checker costs 0.6% of the LUTs and
 
 | Component | LUTs | LUTRAM | FFs | RAMB36 | RAMB18 | Share of Δ LUTs |
 |---|---|---|---|---|---|---|
-| **Checker units** (2, one per memory port) | +2,055 | +40 | +2,604 | +16 | 0 | 30% |
-|   checker[0]: DCR control, epoch table, installer, store, port check | +1,238 | +20 | +1,765 | +8 | 0 | |
-|   checker[1]: store and port check (no DCR control) | +817 | +20 | +839 | +8 | 0 | |
-| Vortex top-level glue | +96 | +96 | 0 | 0 | 0 | 1% |
-| **L2** (labeled, edge level) | +1,888 | +100 | +1,851 | 0 | +32 | 28% |
+| **Checker units** (2, one per memory port) | +2,100 | +40 | +2,884 | +16 | 0 | 30% |
+|   checker[0]: DCR control, epoch table, installer, outcomes, store, port check | +1,176 | +20 | +1,785 | +8 | 0 | |
+|   checker[1]: store and port check (DCR control mostly removed by synthesis) | +924 | +20 | +1,099 | +8 | 0 | |
+| Vortex top-level glue | +98 | +98 | 0 | 0 | 0 | 1% |
+| **L2** (labeled, edge level) | +1,886 | +100 | +1,849 | 0 | +32 | 27% |
 |   4 banks: tag + label RAM | +1,124 | 0 | +136 | 0 | +32 | |
-|   4 banks: rest (label check, pipeline, MSHR) | +387 | +64 | +711 | 0 | 0 | |
-|   crossbars, response queues, bypass | +377 | +36 | +1,004 | 0 | 0 | |
-| **Memory side below L3** (L3 + AXI adapter) | +1,775 | +52 | +781 | +16 | 0 | 26% |
+|   4 banks: rest (label check, pipeline, MSHR) | +385 | +64 | +711 | 0 | 0 | |
+|   crossbars, response queues, bypass | +377 | +36 | +1,002 | 0 | 0 | |
+| **Memory side below L3** (L3 + AXI adapter) | +1,835 | +52 | +780 | +16 | 0 | 26% |
 |   L3, 2 banks: tag + label RAM | +2,520 | +2,048 | +68 | +16 | 0 | |
-|   L3, 2 banks: rest | −1,943 | −2,036 | +273 | 0 | 0 | |
-|   L3: crossbars, queues, bypass | −925 | +40 | +405 | 0 | 0 | |
-|   AXI adapter (`VX_mem_to_axi`) | +2,123 | 0 | +35 | 0 | 0 | |
-| **Sockets** (2) | +851 | +124 | +507 | 0 | 0 | 12% |
+|   L3, 2 banks: rest | −1,886 | −2,036 | +271 | 0 | 0 | |
+|   L3: crossbars, queues, bypass | −924 | +40 | +403 | 0 | 0 | |
+|   AXI adapter (`VX_mem_to_axi`) | +2,125 | 0 | +38 | 0 | 0 | |
+| **Sockets** (2) | +859 | +124 | +505 | 0 | 0 | 12% |
 |   socket glue: tenant, taint, kernel stamp | +37 | 0 | +94 | 0 | 0 | |
-|   cores | +31 | −4 | −32 | 0 | 0 | |
-|   L1 D-caches | +310 | +96 | +334 | 0 | 0 | |
-|   L1 I-caches | +34 | +32 | +51 | 0 | 0 | |
-|   L1 memory arbiters | +444 | 0 | +60 | 0 | 0 | |
+|   cores | +33 | −4 | −34 | 0 | 0 | |
+|   L1 D-caches | +311 | +96 | +334 | 0 | 0 | |
+|   L1 I-caches | +38 | +32 | +51 | 0 | 0 | |
+|   L1 memory arbiters | +443 | 0 | +60 | 0 | 0 | |
 | KMU + KMU arbiter | +14 | 0 | +24 | 0 | 0 | 0% |
-| Harness control block (`vx_vcu118_ctrl`) | +176 | 0 | +16 | 0 | 0 | 3% |
-| Residual | −1 | 0 | 0 | 0 | 0 | |
-| **Total** | **+6,854** | **+412** | **+5,783** | **+32** | **+32** | |
+| Harness control block (`vx_vcu118_ctrl`) | +204 | 0 | +17 | 0 | 0 | 3% |
+| Residual | −4 | 0 | −2 | 0 | 0 | |
+| **Total** | **+6,992** | **+414** | **+6,057** | **+32** | **+32** | |
+
+Before the fix the same table totalled +6,854 LUTs and +5,783 FFs. The
+rows that changed by more than a few LUTs or FFs are checker[0] (+1,238
+LUTs, +1,765 FFs before), checker[1] (+817, +839), the L3 banks' rest
+(−1,943 LUTs) and the control block (+176 LUTs); section 8 explains
+them.
 
 Notes on the table:
 
@@ -158,16 +206,19 @@ Notes on the table:
   array is counted at the bank level. In full, it is counted under
   `cache_tags`, next to the new label RAM. That makes the L3 "tag + label"
   and "rest" rows swing in opposite directions. Together they show the
-  real L3 bank cost: +577 LUTs, +12 LUTRAM, +341 FFs, +16 RAMB36.
+  real L3 bank cost: +634 LUTs, +12 LUTRAM, +339 FFs, +16 RAMB36 (+577
+  LUTs before the fix; the difference is noise, section 8).
 - **The harness control block** grows because the DCR issuer register it
-  drives is used only with the checker. In plain, Vortex ignores the
-  issuer and that logic is optimized away. This is harness, not Vortex.
+  drives, and the two setup-outcome registers it reads, are used only with
+  the checker. In plain, Vortex ignores the issuer, the outcomes are
+  constant zero, and that logic is optimized away. This is harness, not
+  Vortex.
 
 ## 5. Full − plain, by mechanism
 
 The same delta, grouped by what the hardware does.
 
-### 5.1 Policy store and control (checker units): +2,055 LUTs, +2,604 FFs, +16 RAMB36
+### 5.1 Policy store and control (checker units): +2,100 LUTs, +2,884 FFs, +16 RAMB36
 
 - **Header store, 16 RAMB36.** The checker covers the 32-bit address space
   in 1 MB granules, so there are 4,096 granules. A header is 36 bits:
@@ -175,20 +226,25 @@ The same delta, grouped by what the hardware does.
   perms 3, grantee 3, grant perms 3, confined 1, grant epoch 16). 4,096 × 36
   bits is 4 RAMB36 per copy. Each checker keeps two copies (a lookup port
   and a probe port for the installer), so 2 checkers × 2 × 4 = 16 RAMB36.
-  Their LUT cost is only 129.
-- **Per-port check: about 820 LUTs and 840 FFs per checker**, which is
-  checker[1] as a whole. checker[1] has only the port logic, its store and
-  a small control stub (114 LUTs). The port logic is the pipeline that holds
+  Their LUT cost is only 125.
+- **Per-port check: about 820 LUTs and 840 FFs per checker**, which was
+  checker[1] as a whole before the fix. checker[1] has only the port
+  logic, its store and a small control stub (114 LUTs before the fix).
+  At the tag the stub also keeps a 256-FF copy of the staging size
+  registers (section 8), so checker[1] is reported at 924 LUTs and 1,099
+  FFs. The port logic is the pipeline that holds
   a request while its header is read, the authorization predicate, the
   stack-slice rule, and the fill-label table that attaches the label to
   the response (20 LUTRAM each).
 - **DCR control: about +420 LUTs and +930 FFs**, as checker[0] minus
-  checker[1]. Only checker[0] has it: per-issuer staging registers (8
-  tenants, each with its own base, size, owner, perms, shared, grantee,
-  epoch, joint and confined), the per-owner epoch table, the 16-entry
-  pending-operation FIFO and the two-pass claim installer. The FF figure is
-  reliable: checker[0]'s control hierarchy has 925 more FFs than
-  checker[1]'s. The LUT split inside checker[0] is not. Its control
+  checker[1] before the fix (+252 LUTs and +686 FFs at the tag, where
+  checker[1] keeps the staging size copy). Only checker[0] has it:
+  per-issuer staging registers (8 tenants, each with its own base, size,
+  owner, perms, shared, grantee, epoch, joint and confined), the per-owner
+  epoch table, the 16-entry pending-operation FIFO, the two-pass claim
+  installer and, at the tag, the per-issuer outcome registers. The FF
+  figure is reliable: before the fix checker[0]'s control hierarchy had
+  925 more FFs than checker[1]'s. The LUT split inside checker[0] is not. Its control
   hierarchy is reported at 1,156 LUTs while its port logic is reported at
   only 22, so Vivado has counted part of the port logic under the
   control.
@@ -205,8 +261,8 @@ so a hit is judged like a miss.
 
 The logic around the label RAM is the label read-out and hit-way select,
 the predicate at S1, and the contributor mask (taint) at the edge level.
-That is +1,124 LUTs (4 L2 banks' `cache_tags`) plus +387 in the rest of the
-L2 banks, and about +577 LUTs net in the 2 L3 banks. The L2 is the **edge**
+That is +1,124 LUTs (4 L2 banks' `cache_tags`) plus +385 in the rest of the
+L2 banks, and about +634 LUTs net in the 2 L3 banks. The L2 is the **edge**
 level (`LABEL_EDGE=1`, `VX_cluster.sv`): it judges reads as well as writes,
 and computes the taint contribution of every response to the L1s. The L3
 judges only writes (`LABEL_EDGE=0` when L2 is present, `Vortex.sv`), so its
@@ -229,8 +285,8 @@ wider:
 
 | Where | Δ FFs |
 |---|---|
-| L2 crossbars, response queues, bypass | +1,004 |
-| L3 crossbars, queues, bypass | +405 |
+| L2 crossbars, response queues, bypass | +1,002 |
+| L3 crossbars, queues, bypass | +403 |
 | L1 D-caches, I-caches, memory arbiters | +445 |
 | L2 and L3 bank pipelines (request and response staging) | about +980 |
 
@@ -246,32 +302,36 @@ decision (tenant change or a requested clean boundary), and the 8-bit taint
 register raised by every L1 response's contributor mask. The KMU's launch
 tenant and clean-boundary registers add +14 LUTs and +24 FFs. The scrub
 itself reuses the existing L1 flush path, so the cores change by only
-+31 LUTs.
++33 LUTs.
 
-### 5.5 Glue and harness: +272 LUTs
+### 5.5 Glue and harness: +302 LUTs
 
-Vortex top-level checker wiring (+96 LUTs, +96 LUTRAM: the DCR path that
+Vortex top-level checker wiring (+98 LUTs, +98 LUTRAM: the DCR path that
 carries the issuer and the checker's DCR fan-out) and the harness control
-block (+176 LUTs; see section 4).
+block (+204 LUTs; see section 4).
 
 ## 6. Enforce − full, by component
 
 | Component | LUTs | FFs | Note |
 |---|---|---|---|
-| L2 banks (4) | +3,359 | +85 | poison word on the hit and forwarded-fill response paths; denied-write gating |
-| L2 other | +9 | +6 | |
-| L3 | +82 | +215 | write-drop: the S1 verdict piped to the data array (`g_label_block.reg_deny`) |
-| checker[0] | +126 | +1 | poison and drop at the port, in the DCR control hierarchy's LUTs |
-| checker[1] | −3 | +2 | |
-| everything else | −2 | +38 | |
-| **Total** | **+3,571** | **+347** | |
+| L2 banks (4) | +3,301 | +85 | poison word on the hit and forwarded-fill response paths; denied-write gating |
+| L2 other | +7 | +5 | |
+| L3 | +20 | +216 | write-drop: the S1 verdict piped to the data array (`g_label_block.reg_deny`) |
+| checker[0] | +130 | +3 | poison and drop at the port, in the DCR control hierarchy's LUTs |
+| checker[1] | −1 | 0 | |
+| everything else | −12 | −4 | |
+| **Total** | **+3,445** | **+305** | |
 
-Each L2 bank costs about +840 LUTs. A denied read must deliver
+Before the fix: +3,571 LUTs and +347 FFs in all, of which L2 banks +3,359
+and L3 +82.
+
+Each L2 bank costs about +825 LUTs. A denied read must deliver
 `poison_word` instead of the line's data on two 512-bit paths: the core
 response queue (`crsp_queue_data`) and the forwarded-fill response
 (`fwd_word_rsp`) in `VX_cache_bank.sv`. Inside the bank the LUTs move between
-sub-blocks: the commit register gains +6,144 across the 4 banks, while the
-data array and the core response queue lose 2,015 and 1,022. Only the
+sub-blocks: the commit register gains +6,123 across the 4 banks, while the
+data array and the core response queue lose 2,048 and 1,020 (+6,144,
+−2,015 and −1,022 before the fix). Only the
 bank total is meaningful. The L3 does not judge reads, so it carries no
 poison mux, and dropping a denied write costs a 1-bit pipeline register
 per bank.
@@ -279,7 +339,7 @@ per bank.
 FFs are almost unchanged and there is no new memory: enforcement is
 datapath muxing on top of the full build's verdicts.
 
-## 7. Enforce − notaint: the cost of taint
+## 7. Enforce − enforcent: the cost of taint
 
 Taint (`CHECKER_TAINT_ENABLE`) adds three things to the checker with
 enforcement:
@@ -299,20 +359,23 @@ taint it carries the label, with taint the mask in its low 8 bits.
 
 | Component | LUTs | LUTRAM | FFs |
 |---|---|---|---|
-| **L2** (edge) | +504 | +32 | +647 |
-|   4 banks | +364 | +32 | +294 |
-|   crossbars, response queues, bypass | +140 | 0 | +353 |
-| **Sockets** (2) | +453 | +112 | +445 |
+| **L2** (edge) | +449 | +32 | +646 |
+|   4 banks | +311 | +32 | +294 |
+|   crossbars, response queues, bypass | +138 | 0 | +352 |
+| **Sockets** (2) | +449 | +112 | +418 |
 |   socket glue: taint register, kernel stamp | +4 | 0 | +34 |
-|   cores | +32 | 0 | +11 |
-|   L1 D-caches | +267 | +80 | +294 |
-|   L1 I-caches | +33 | +32 | +47 |
-|   L1 memory arbiters | +117 | 0 | +59 |
-| L3 | −19 | 0 | −54 |
-| Checker units | −3 | 0 | +2 |
-| KMU, AXI adapter, top-level glue | +6 | 0 | +4 |
-| Residual | −3 | 0 | −1 |
-| **Total** | **+938** | **+144** | **+1,043** |
+|   cores | +32 | 0 | 0 |
+|   L1 D-caches | +268 | +80 | +290 |
+|   L1 I-caches | +32 | +32 | +38 |
+|   L1 memory arbiters | +115 | 0 | +56 |
+| L3 | −25 | 0 | −17 |
+| Checker units | −3 | 0 | −1 |
+| KMU, AXI adapter, top-level glue, control block | +6 | 0 | +1 |
+| Residual | −5 | 0 | 0 |
+| **Total** | **+871** | **+144** | **+1,047** |
+
+Before the fix (enforce − notaint): +938 LUTs, +144 LUTRAM, +1,043 FFs,
+with the same split (L2 +504 LUTs, sockets +453).
 
 Taint costs about 1% of Vortex in LUTs and FFs, and no block RAM. Almost
 all of it is in the request path above the checkers: the L1s, which queue
@@ -326,9 +389,65 @@ approximate.
 This was measured with enforcement on. There is no full build without
 taint (enforcement off). Taint's logic does not depend on
 `CHECKER_ENFORCE`, so the figure should carry over, within run-to-run
-noise.
+noise. Full − enforcent (−2,574 LUTs, +742 FFs) is not taint's cost: it
+also removes enforcement, which outweighs taint. Taint is enforce −
+enforcent.
 
-## 8. Caveats
+## 8. The setup-path fix
+
+`rtl-freeze-2026-12-08` makes each COMMIT and LEAVE report its outcome to
+its issuer (`VX_checker_dcr.sv`): per issuer a 2-bit count of resolved
+operations and a refused bit, the issuer carried through the pending FIFO
+so the installer knows whose claim it resolved, and two read-only
+registers in the harness control block. Same configuration, after − before
+(`Vortex_axi`):
+
+| Build | LUTs | LUTRAM | FFs | Block RAM |
+|---|---|---|---|---|
+| plain (no checker: the fix is not in it) | +142 | 0 | +6 | 0 |
+| full | +254 | +2 | +281 | 0 |
+| enforce | +127 | +2 | +241 | 0 |
+| enforce without taint (enforcent − notaint) | +194 | +2 | +237 | 0 |
+
+By component, full and enforce:
+
+| Component | full LUTs | full FFs | enforce LUTs | enforce FFs |
+|---|---|---|---|---|
+| checker[0] | −62 | +20 | −58 | +22 |
+| checker[1] | +107 | +260 | +109 | +258 |
+| L3 banks | +195 | −2 | +136 | −1 |
+| L2 | 0 | 0 | −60 | −1 |
+| everything else | +14 | +3 | 0 | −37 |
+| harness control block (IP only) | +28 | +1 | +30 | +1 |
+
+What the fix itself adds:
+
+- **checker[0]: +27 FFs.** In the enforce netlist: `seq_r` (16 FFs, 8
+  issuers × 2 bits), `refused_r` (8) and `ins_iss` (3), less 4 FFs of
+  state encoding. Its LUTs fall by about 60, within noise. The issuer
+  field adds 3 bits to each pending-FIFO entry; they fit in the FIFO's
+  existing distributed RAM.
+- **Control block: about +30 LUTs, +1 FF.** The read-back of `SETUP_SEQ`
+  and `SETUP_REFUSED` in the register read mux.
+
+What it does not add, but moved:
+
+- **checker[1]: +258 FFs, about +108 LUTs.** All of the FFs are one copy of
+  the staging size registers (`stg_size`, 8 × 32 bits) in checker[1]'s
+  control stub, which the netlist before the fix did not have. Every
+  checker sees the same DCR writes, so its staging registers are copies of
+  checker[0]'s; Vivado synthesis removes equivalent registers by default,
+  and before the fix it had removed this copy. That is the likely
+  explanation; it was not traced in synthesis. checker[1]'s own outcome
+  registers are unused and are removed, as before.
+- **L3 banks: +136 to +195 LUTs.** The plain build, which has no checker
+  and no fix, shows the same +138 LUTs in its L3 banks, so this is
+  implementation noise, not the fix.
+
+The fix adds no block RAM and no DSP, and leaves every percentage in
+section 1 within 0.2 points of its value before the fix.
+
+## 9. Caveats
 
 - **One implementation per build.** Vivado's placement and optimization
   vary between runs. Differences of a few hundred LUTs in any one
@@ -341,7 +460,7 @@ noise.
   (section 4) and inside the L2 banks under enforce (section 6). Totals and
   block RAM are reliable. Small component rows are approximate.
 - **Taint is measured with enforcement only.** Section 7 measures it as
-  enforce − notaint. Per-launch tenants are still not measured apart from
+  enforce − enforcent. Per-launch tenants are still not measured apart from
   the checker. Section 5 attributes them by mechanism from the RTL.
 - **FPGA area, not silicon.** LUTs, FFs and block RAM on an UltraScale+
   part. They do not translate directly to ASIC gate counts. The Yosys
@@ -354,5 +473,5 @@ noise.
   give different shares.
 - **Harness.** The board harness (SmartConnect, block-RAM windows,
   JTAG-to-AXI) is the same in all builds and is not included. Only the
-  control block's +176 LUTs come from the checker, and they are counted
+  control block's +204 LUTs come from the checker, and they are counted
   separately.
