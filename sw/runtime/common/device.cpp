@@ -850,7 +850,55 @@ vx_result_t Device::cp_submit_dcr_write(uint32_t addr, uint32_t value) {
     p32[0] = CP_OPCODE_DCR_WR;
     p32[1] = addr;
     p32[3] = value;
-    return cp_submit_cl_(cl);
+    auto r = cp_submit_cl_(cl);
+    if (r == VX_SUCCESS) {
+        note_setup_write_(addr, value);
+    }
+    return r;
+}
+
+void Device::note_setup_write_(uint32_t addr, uint32_t value) {
+    auto& q = cpq_();
+    const uint64_t lo = q.stg_base, hi = q.stg_base + q.stg_size;
+    switch (addr) {
+    case VX_DCR_CHECKER_BUF_BASE: q.stg_base = value; break;
+    case VX_DCR_CHECKER_BUF_SIZE: q.stg_size = value; break;
+    case VX_DCR_CHECKER_EPOCH:
+        // The checker ignores an epoch write that does not increase it.
+        if (value > q.epoch) { q.epoch = value; ++q.revokes; }
+        break;
+    case VX_DCR_CHECKER_BUF_COMMIT: {
+        for (auto& o : q.owned) {
+            if (lo >= o.base && hi <= o.base + o.size && o.revokes != q.revokes) {
+                o.revokes = q.revokes;
+                return;
+            }
+        }
+        q.setup_since_flush = true;
+        q.owned.push_back({lo, hi - lo, q.revokes});
+        break;
+    }
+    case VX_DCR_CHECKER_BUF_LEAVE:
+        q.setup_since_flush = true;
+        q.owned.erase(std::remove_if(q.owned.begin(), q.owned.end(),
+            [&](const CpQueue::OwnedRange& o) {
+                return o.base < hi && lo < o.base + o.size;
+            }), q.owned.end());
+        break;
+    default:
+        break;
+    }
+}
+
+vx_result_t Device::flush_after_setup_() {
+    // Labels are resolved at fill, so a line another tenant left cached (with
+    // its flush skipped) keeps the label its granule had before this queue's
+    // claim or leave. Flushing before this tenant's next kernel empties the
+    // shared caches, so that kernel's writes never land under a stale label.
+    if (!cpq_().setup_since_flush) {
+        return VX_SUCCESS;
+    }
+    return cp_submit_cache_flush();
 }
 
 vx_result_t Device::ensure_mmu_satp() {
@@ -879,6 +927,10 @@ vx_result_t Device::ensure_mmu_satp() {
 vx_result_t Device::cp_submit_launch(bool flush_caches) {
     {
         auto r = ensure_mmu_satp();
+        if (r != VX_SUCCESS) {
+            return r;
+        }
+        r = flush_after_setup_();
         if (r != VX_SUCCESS) {
             return r;
         }
@@ -953,6 +1005,10 @@ vx_result_t Device::cp_submit_launch_qmd(uint64_t qmd_addr) {
     if (r != VX_SUCCESS) {
         return r;
     }
+    r = flush_after_setup_();
+    if (r != VX_SUCCESS) {
+        return r;
+    }
     cl[0] = CP_OPCODE_LAUNCH_QMD;
     std::memcpy(cl + 4, &qmd_addr, sizeof(qmd_addr));
     r = cp_submit_cl_(cl);
@@ -979,6 +1035,10 @@ vx_result_t Device::cp_submit_draw(uint64_t desc_addr) {
     if (r != VX_SUCCESS) {
         return r;
     }
+    r = flush_after_setup_();
+    if (r != VX_SUCCESS) {
+        return r;
+    }
     uint8_t cl[CP_CL_BYTES] = {0};
     cl[0] = CP_OPCODE_DRAW;
     std::memcpy(cl + 4, &desc_addr, sizeof(desc_addr));
@@ -1002,7 +1062,11 @@ vx_result_t Device::cp_submit_cache_flush() {
     uint8_t cl[CP_CL_BYTES] = {0};
     cl[0] = CP_OPCODE_CACHE_FLUSH;
     std::memcpy(cl + 4, &cp_num_cores_, sizeof(cp_num_cores_));
-    return cp_submit_cl_(cl);
+    auto r = cp_submit_cl_(cl);
+    if (r == VX_SUCCESS) {
+        cpq_().setup_since_flush = false;
+    }
+    return r;
 }
 
 vx_result_t Device::cp_submit_dcr_read(uint32_t addr, uint32_t tag,

@@ -408,6 +408,12 @@ private:
     // register offset (queue q's block sits at 0x100 + q*0x40).
     uint32_t cp_thread_queue_() const;
     CpQueue& cpq_();
+    // Flush ahead of a launch on this queue if it changed policy since its
+    // last flush.
+    vx_result_t flush_after_setup_();
+    // Track the checker setup a queue issues, to decide whether its next
+    // launch needs flush_after_setup_.
+    void note_setup_write_(uint32_t addr, uint32_t value);
     uint32_t cp_qoff_(uint32_t off) const;
     // Allocate hardware queue q's ring / head / completion buffers and
     // program its registers. Caller holds cp_mu_ (or runs before any
@@ -490,6 +496,17 @@ private:
         // lock held.
         uint64_t batch_target    = 0;
         bool     satp_programmed = false;   // device MMU root sent on this queue
+        // A setup commit since this queue's last flush that can leave a
+        // shared-cache line with a label more permissive than its new header.
+        bool     setup_since_flush = false;
+        // Ranges this queue has committed as owner, each with the number of
+        // epoch advances this queue had made at its last commit. A re-commit
+        // after an advance cannot leave a more permissive label: every label
+        // built from the old header carries a revoked lease.
+        struct OwnedRange { uint64_t base, size; uint32_t revokes; };
+        std::vector<OwnedRange> owned;
+        uint64_t stg_base = 0, stg_size = 0;
+        uint32_t epoch = 0, revokes = 0;
     };
     std::vector<CpQueue>           cp_queues_;         // sized by CP_DEV_CAPS.NUM_QUEUES
     uint64_t                       cp_num_cores_       = 0; // cached VX_CAPS_NUM_CORES, used for CMD_CACHE_FLUSH
