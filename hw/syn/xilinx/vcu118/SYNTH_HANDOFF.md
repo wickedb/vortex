@@ -21,8 +21,14 @@ The paper reports enforce − plain for the checker's area, and enforce −
 enforcent for taint's. Each build also gives a bitstream. The board uses
 full (the report-only control) and enforce (step 7, `board_run.md`).
 
-Revision: tag `rtl-freeze-2026-12-08` (`4ece03874`) on branch `setup-fix`.
-Its RTL is `rtl-freeze-2026-12-04` plus the setup-path fix of 8 Dec: a
+Revision: tag `rtl-freeze-2026-12-09` (`8dd1b53bd`) on branch `setup-fix`.
+Its RTL is `rtl-freeze-2026-12-08` plus two changes of 9 Dec: the checker
+refuses a tainted core's writes to the IO aperture (console, exit status),
+and the scrub at a kernel change clears MCYCLE and MINSTRET. The 10 Dec
+builds (trees `build_<build>_f5`) are of this tag.
+
+`rtl-freeze-2026-12-08` (`4ece03874`, the 8 Dec builds) is
+`rtl-freeze-2026-12-04` plus the setup-path fix of 8 Dec: a
 claim's outcome goes back to its issuer, the command processor waits for
 it, and a refused claim stops its queue (`bug_fix_handoff.md`). The fix
 leaves every rtlsim benchmark cycle count unchanged. Before the fix, the
@@ -42,7 +48,7 @@ plus F1 (a self-aliasing claim is refused).
 ## 1. Clone
 
 ```
-git clone -b setup-fix <repo-url> vortex           # then: git checkout rtl-freeze-2026-12-08
+git clone -b setup-fix <repo-url> vortex           # then: git checkout rtl-freeze-2026-12-09
 cd vortex
 ```
 
@@ -68,7 +74,7 @@ No submodules are needed: the board build doesn't use `third_party/`.
 
 ## 3. Configure the build trees
 
-One tree per build (the 8 Dec trees were named `build_<build>_f4`):
+One tree per build (the 10 Dec trees were named `build_<build>_f5`, the 8 Dec ones `build_<build>_f4`):
 
 ```
 for b in build_plain build_full build_enforce build_enforcent; do
