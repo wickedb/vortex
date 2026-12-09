@@ -47,16 +47,18 @@ namespace {
 const char* kernel_file = "kernel.vxbin";
 uint32_t    size        = 1024;
 bool        per_launch  = false;   // -L: one launch per tenant (spec T3)
+bool        keep_caches = false;   // -K: tenant 1 skips the flush after its launches
 
 void parse_args(int argc, char** argv) {
     int c;
-    while ((c = getopt(argc, argv, "n:k:Lh")) != -1) {
+    while ((c = getopt(argc, argv, "n:k:LKh")) != -1) {
         switch (c) {
             case 'n': size        = std::atoi(optarg); break;
             case 'k': kernel_file = optarg;            break;
             case 'L': per_launch  = true;              break;
+            case 'K': keep_caches = true;              break;
             default:
-                std::cout << "Usage: [-k kernel] [-n words] [-L (one launch per tenant)] [-h]" << std::endl;
+                std::cout << "Usage: [-k kernel] [-n words] [-L (one launch per tenant)] [-K (with -L: the grantee's granted launch skips its flush, VX_LAUNCH_FLAG_KEEP_CACHES)] [-h]" << std::endl;
                 std::exit(c == 'h' ? 0 : -1);
         }
     }
@@ -173,6 +175,11 @@ int main(int argc, char** argv) {
         CHECK(vx_buffer_address(probe3_buf,  &arg3.probe_addr));
         CHECK(vx_buffer_address(origin3_buf, &arg3.origin_addr));
         vx_launch_info_t l1 = make_li(&arg1), l2 = make_li(&arg2), l3 = make_li(&arg3);
+        if (keep_caches) {
+            // Skip the flush after the granted launch only: the revoked launch
+            // then starts with the granted lines still in its private L1.
+            l1.flags |= VX_LAUNCH_FLAG_KEEP_CACHES;
+        }
         CHECK(vx_enqueue_launch(q1, &l1, 0, nullptr, nullptr));
         CHECK(vx_queue_finish(q1, VX_TIMEOUT_INFINITE));
         CHECK(vx_enqueue_dcr_write(q, DCR_CHECKER_EPOCH, 1, 0, nullptr, nullptr));
