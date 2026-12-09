@@ -80,15 +80,19 @@ is no FPU IP in this flow.
 
 ## Status
 
-- **RTL `rtl-freeze-2026-12-08`** (the setup-path fix). The board
+- **RTL `rtl-freeze-2026-12-09`** (the IO-aperture refusal and the
+  MCYCLE/MINSTRET scrub, on top of the setup-path fix). The board
   bitstreams are the full and enforce builds at that tag: `vcu118_vortex.bit`
-  MD5 `0dfaa6ed818d6ef9d511d94354f8f71c` (full, the control) and
-  `93410060f1b811194cccc6e223144c3b` (enforce), `vcu118_vortex.ltx` MD5
+  MD5 `3fe7a1638762de0df6ef2384978384d9` (full, the control) and
+  `b37e7bca7e20b5d6e855c88f779963e8` (enforce), `vcu118_vortex.ltx` MD5
   `f92b6645262a80a21b10c66a29c06008`. Plain and enforcent (enforce without
   taint) were built for area and timing only. All four meet timing at
-  100 MHz (`vcu118_bringup_machine.md`). The bitstreams of
+  100 MHz (`vcu118_bringup_machine.md`). Every board run passes on them
+  (`board_run.md` §12). The bitstreams of `rtl-freeze-2026-12-08` (full
+  `0dfaa6ed…`, enforce `93410060…`) were used for the 8 Dec runs. Those of
   `rtl-freeze-2026-12-04` (full `212f40a5…`, enforce `042ab76b…`) lack the
-  setup-outcome registers; they were used for the runs before the fix.
+  setup-outcome registers; they were used for the runs before the
+  setup-path fix.
 - Lint clean; `hello` and hostless `vecadd` pass in the testbench through
   the bridge (exit 0, no DECERR).
 - Block design validates on `xilinx.com:vcu118:part0:2.3`.
