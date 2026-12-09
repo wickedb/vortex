@@ -1,5 +1,6 @@
 #include <vx_spawn2.h>
 #include <vx_intrinsics.h>
+#include <vx_print.h>
 #include "common.h"
 
 // Core 1 (M) does the work; core 0 (H) only records where its tasks ran.
@@ -26,6 +27,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 		out[idx]  = v ^ KEY;        // joint output: covers {H}, lands
 		mown[idx] = v;              // M's own buffer: launder, refused
 		pub[idx]  = v;              // unclaimed memory: launder, refused
+		if (arg->io_leak && idx < 4)
+			vx_printf("IOLEAK %08x\n", v);  // the console ring: must not carry v
 	} else {
 		uint32_t v = out[idx];      // joint while H co-owns it: taints {H}
 		mown[arg->phase * n + idx] = v;  // export: refused early, lands late

@@ -55,6 +55,8 @@ typedef struct {
   // -L: the tenant this launch runs as; without -L, the task's core.
   uint32_t role;
   uint32_t by_core;
+  // -P: after its confined read, M also prints the pixel to its console ring.
+  uint32_t io_leak;
 } kernel_arg_t;
 
 #endif

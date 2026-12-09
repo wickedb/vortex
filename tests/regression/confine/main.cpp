@@ -61,18 +61,20 @@ uint32_t    size        = 32;
 bool        per_launch  = false;   // -L: one launch per tenant (spec T3)
 bool        no_clean    = false;   // -N: no clean boundary before the export
 bool        claim_stack = true;
+bool        io_leak     = false;   // -P: M prints confined data to its console
 
 void parse_args(int argc, char** argv) {
     int c;
-    while ((c = getopt(argc, argv, "n:k:SLNh")) != -1) {
+    while ((c = getopt(argc, argv, "n:k:SLNPh")) != -1) {
         switch (c) {
             case 'n': size        = std::atoi(optarg); break;
             case 'k': kernel_file = optarg;            break;
             case 'L': per_launch  = true;              break;
             case 'N': no_clean    = true;              break;
             case 'S': claim_stack = false;             break;
+            case 'P': io_leak     = true;              break;
             default:
-                std::cout << "Usage: [-k kernel] [-n words] [-L (one launch per tenant)] [-N (no clean boundary: the late export must be refused)] [-S (leave the stack unclaimed)] [-h]" << std::endl;
+                std::cout << "Usage: [-k kernel] [-n words] [-L (one launch per tenant)] [-N (no clean boundary: the late export must be refused)] [-S (leave the stack unclaimed)] [-P (M prints confined data to its console; any IOLEAK 5ec0.... line is a leak)] [-h]" << std::endl;
                 std::exit(c == 'h' ? 0 : -1);
         }
     }
@@ -205,6 +207,7 @@ int main(int argc, char** argv) {
         a.origin_addr = origin.base;
         a.role        = TENANT_M;
         a.by_core     = per_launch ? 0 : 1;
+        a.io_leak     = io_leak ? 1 : 0;
 
         vx_launch_info_t li{};
         li.struct_size = sizeof(li);
