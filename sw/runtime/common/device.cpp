@@ -893,8 +893,10 @@ void Device::note_setup_write_(uint32_t addr, uint32_t value) {
 vx_result_t Device::flush_after_setup_() {
     // Labels are resolved at fill, so a line another tenant left cached (with
     // its flush skipped) keeps the label its granule had before this queue's
-    // claim or leave. Flushing before this tenant's next kernel empties the
-    // shared caches, so that kernel's writes never land under a stale label.
+    // claim or leave. Flushing before this queue's next launch or memory
+    // command empties the shared caches: the kernel's writes never land under
+    // a stale label, and no other tenant's dirty line is written back over
+    // an upload.
     if (!cpq_().setup_since_flush) {
         return VX_SUCCESS;
     }
@@ -1110,6 +1112,10 @@ vx_result_t Device::cp_submit_mem_(uint8_t opcode, uint64_t arg0,
     //   bytes 4..11  arg0    dst address
     //   bytes 12..19 arg1    src address
     //   bytes 20..27 arg2    size in bytes
+    auto r = flush_after_setup_();
+    if (r != VX_SUCCESS) {
+        return r;
+    }
     uint8_t cl[CP_CL_BYTES] = {0};
     cl[0] = opcode;
     cl[1] = physical ? CP_MEM_FLAG_PHYSICAL : 0;   // skip CP-DMA VM translation
