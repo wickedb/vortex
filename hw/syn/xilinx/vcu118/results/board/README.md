@@ -90,3 +90,23 @@ runs wherever a pre-fix dump exists. The pre-fix testbench never ran
 The squat `.vxh` MD5s: `squat_squat` `32dff2e9f3b4dbc5e454b77ae09cacf4`,
 `squat_ignore` `069f72aff12f0c474d066be2df02576d`, `squat_nosquat`
 `7d77ca6417ee46fa03d46e6f33f59fc1` (the same for both builds).
+
+## After the IO-aperture fix (`rtl-freeze-2026-12-09`)
+
+`f5_enforce/` and `f5_full/` hold the same eight runs on the bitstreams
+built at `rtl-freeze-2026-12-09` (checksums in `../synth/README.md`). That
+tag adds two RTL changes to `rtl-freeze-2026-12-08`: a tainted core may not
+write the IO aperture (console, exit status), and the scrub at a kernel
+change clears MCYCLE and MINSTRET. Every script, kernel and `vx_host.tcl`
+is the same file as in `f4_*`. Each run folder holds a `testbench/` folder
+with the same script run on the tag's Verilator testbench. `all.out` is
+the board host's log of the eight runs.
+
+All 16 runs pass with the same verdicts as `f4_*` (table above). All 60
+board dumps are byte-identical to the testbench's and to the `f4_*`
+board dumps. `RUN_CYCLES` is the same as on `f4_*` in every run except
+vecadd on enforce: 12,486,638 here, 12,486,690 in `f4_enforce`. 12,486,638
+is also what full gives, in both rounds.
+
+These scripts do not exercise either change: no tainted core writes the
+IO aperture, and none reads MCYCLE or MINSTRET after a kernel change.

@@ -1,0 +1,27 @@
+# vecadd.bin: bare-metal run, sim/rtlsim/main.cpp sequence
+reset 1
+load 0x80000000 vecadd.bin
+coutinit
+reset 0
+wait 64
+dcrw 0x010 0x80000000   # VX_DCR_KMU_STARTUP_ADDR0
+dcrw 0x014 0x0   # VX_DCR_KMU_STARTUP_ARG0
+dcrw 0x015 0x0   # VX_DCR_KMU_STARTUP_ARG1
+dcrw 0x019 0x1   # VX_DCR_KMU_GRID_DIM_X
+dcrw 0x01a 0x1   # VX_DCR_KMU_GRID_DIM_Y
+dcrw 0x01b 0x1   # VX_DCR_KMU_GRID_DIM_Z
+dcrw 0x016 0x1   # VX_DCR_KMU_BLOCK_DIM_X
+dcrw 0x017 0x1   # VX_DCR_KMU_BLOCK_DIM_Y
+dcrw 0x018 0x1   # VX_DCR_KMU_BLOCK_DIM_Z
+dcrw 0x01c 0x0   # VX_DCR_KMU_LMEM_SIZE
+dcrw 0x01d 0x1   # VX_DCR_KMU_BLOCK_SIZE
+dcrw 0x01e 0x4   # VX_DCR_KMU_WARP_STEP_X
+dcrw 0x01f 0x0   # VX_DCR_KMU_WARP_STEP_Y
+dcrw 0x020 0x0   # VX_DCR_KMU_WARP_STEP_Z
+dcrw 0x021 0x1   # VX_DCR_KMU_CLUSTER_DIM_X
+dcrw 0x022 0x1   # VX_DCR_KMU_CLUSTER_DIM_Y
+dcrw 0x023 0x1   # VX_DCR_KMU_CLUSTER_DIM_Z
+start
+waitidle 200000000
+flush 2
+exitcode 0
