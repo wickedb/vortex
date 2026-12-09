@@ -132,6 +132,9 @@ public:
 
   const std::shared_ptr<LocalMem>& local_mem() const;
 
+  // The kernel-change scrub clears MCYCLE and MINSTRET, as the RTL scheduler does.
+  void scrub_counters() { perf_stats().cycles = 0; perf_stats().instrs = 0; }
+
   const std::shared_ptr<MemCoalescer>& mem_coalescer(uint32_t idx) const;
 
 #ifdef VX_CFG_VM_ENABLE

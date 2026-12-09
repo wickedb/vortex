@@ -381,7 +381,11 @@ module VX_scheduler import VX_gpu_pkg::*; #(
                 mtval_r    <= '0;
             end
 
-            if (busy) begin
+            // The scrub clears the counters too: a tenant must not read how long
+            // its predecessor ran or how much it executed.
+            if (sched_csr_if.csr_scrub) begin
+                cycles <= '0;
+            end else if (busy) begin
                 cycles <= cycles + 1;
             end
         end
@@ -532,7 +536,7 @@ module VX_scheduler import VX_gpu_pkg::*; #(
     `POP_COUNT(committed_warps_cnt_v, committed_warps_v);
 
     always @(posedge clk) begin
-        if (reset) begin
+        if (reset || sched_csr_if.csr_scrub) begin
             instret <= '0;
         end else begin
             instret <= instret + PERF_CTR_BITS'(committed_warps_cnt_v);

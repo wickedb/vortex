@@ -436,9 +436,11 @@ void ProcessorImpl::scrub_boundary() {
     return;
   for (auto& cluster : clusters_) {
     for (uint32_t c = 0; c < VX_CFG_NUM_CORES; ++c) {
-      auto& lmem = cluster->get_core(c)->local_mem();
+      auto core = cluster->get_core(c);
+      auto& lmem = core->local_mem();
       if (lmem)
         lmem->scrub();
+      core->scrub_counters();
     }
   }
   constexpr uint64_t harts = uint64_t(VX_CFG_NUM_CLUSTERS) * VX_CFG_NUM_CORES
