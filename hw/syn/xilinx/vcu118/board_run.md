@@ -16,8 +16,18 @@ the setup-path fix: a claim's outcome is reported back to its issuer, and
 the host holds a tenant whose claim was refused. Every verdict is
 unchanged, and every memory dump is byte-identical to the run before the
 fix. Section 11 adds the squat, the attack the fix closes, on the
-bitstreams from before and after the fix. These are the exhibits to cite.
-The 4 and 7 Dec results below stay as the record from before the fix.
+bitstreams from before and after the fix. The 4 and 7 Dec results below
+stay as the record from before the fix.
+
+**IO-aperture fix (10 Dec).** Every board run of 8 Dec was repeated on
+10 Dec on full and enforce bitstreams rebuilt at tag
+`rtl-freeze-2026-12-09`. That tag adds two RTL changes: the checker
+refuses a tainted core's writes to the IO aperture (console, exit status),
+and the scrub at a kernel change clears MCYCLE and MINSTRET. All 16 runs
+pass with the 8 Dec verdicts, every dump is byte-identical to the 8 Dec
+board run and to the tag's Verilator testbench, and `RUN_CYCLES` is
+unchanged. None of these scripts exercises either change (section 12).
+These are the exhibits to cite.
 
 Synthesis results, the full-vs-plain area and timing comparison, and the
 bring-up procedure are in `vcu118_bringup_machine.md`. This file records the
@@ -28,9 +38,9 @@ board run.
 | | |
 |---|---|
 | Result | **PASSED**: `dst[i] = src0[i] + src1[i]` for all 16 elements, exit code 0 |
-| Design | Vortex, 2 cores, L2 + L3, memory checker with taint and tenant-from-launch (full configuration), at `rtl-freeze-2026-12-08`; first run at `rtl-freeze-2026-12-04` |
+| Design | Vortex, 2 cores, L2 + L3, memory checker with taint and tenant-from-launch (full configuration), at `rtl-freeze-2026-12-09`; first run at `rtl-freeze-2026-12-04` |
 | Clock | 100 MHz (from the board's 250 MHz oscillator through `clk_wiz`) |
-| Kernel run time | 12,486,638 cycles (`RUN_CYCLES`, from launch to idle), on the full bitstream both before and after the fix |
+| Kernel run time | 12,486,638 cycles (`RUN_CYCLES`, from launch to idle), on the full bitstream in every round |
 | Host link | USB-JTAG (Digilent), JTAG-to-AXI master, Vivado Lab 2024.2 Hardware Manager |
 | Wall time | 30 s from Vivado Lab start to exit, including 27 s to program the FPGA |
 
@@ -64,8 +74,9 @@ worked without problems.
 
 | | |
 |---|---|
-| RTL | tag `rtl-freeze-2026-12-08` (`4ece03874`), branch `setup-fix`: the setup-path fix on top of `sec-mem-checker` |
-| Board flow | the same tag. The wrapper connects the claim outcome to two read-only control registers, and `host/vx_host.tcl` gains the `commit` op (section 11) |
+| RTL | tag `rtl-freeze-2026-12-09` (`8dd1b53bd`), branch `setup-fix`: the IO-aperture refusal and the MCYCLE/MINSTRET scrub on top of `rtl-freeze-2026-12-08` |
+| 8 Dec | tag `rtl-freeze-2026-12-08` (`4ece03874`), branch `setup-fix`: the setup-path fix on top of `sec-mem-checker` |
+| Board flow | unchanged since `rtl-freeze-2026-12-08`. The wrapper connects the claim outcome to two read-only control registers, and `host/vx_host.tcl` gains the `commit` op (section 11) |
 | Before the fix | tag `rtl-freeze-2026-12-04` (`8a22afd37`), branch `sec-mem-checker`, plus `1e18342db` (XDC clock port names). The 7 Dec runs and the 4 Dec full bitstream |
 | Kernel image | `vecadd` from branch `vcu118-kit` (`2b0eb1945`, `tmp/vcu118_kit/`) |
 
@@ -118,10 +129,10 @@ Post-route on `xcvu9p-flga2104-2L-e`, Vivado 2023.1, 100 MHz target:
 
 | | |
 |---|---|
-| Timing | WNS +0.546 ns, TNS 0, WHS +0.009 ns; all constraints met (before the fix: WNS +0.569 ns) |
-| `vortex` subtree (Vortex IP, with the harness control block) | 111,889 LUTs, 13,958 LUTRAM, 141,497 FFs, 856 RAMB36, 138 RAMB18, 32 DSP (before the fix: 111,608 LUTs, 13,956 LUTRAM, 141,215 FFs) |
-| Whole chip | 133,935 LUTs (11.3%), 177,910 FFs, 1,754 RAMB36 (81.2%), 139 RAMB18, 32 DSP (before the fix: 133,649 LUTs, 177,765 FFs) |
-| Routing / DRC | 285,455 nets fully routed, 0 errors; no critical or error DRCs (before the fix: 285,017) |
+| Timing | WNS +0.382 ns, TNS 0, WHS +0.009 ns; all constraints met (8 Dec: +0.546 ns; before the setup-path fix: +0.569 ns) |
+| `vortex` subtree (Vortex IP, with the harness control block) | 111,802 LUTs, 13,958 LUTRAM, 141,485 FFs, 856 RAMB36, 138 RAMB18, 32 DSP (8 Dec: 111,889 LUTs, 141,497 FFs; before the setup-path fix: 111,608 LUTs, 13,956 LUTRAM, 141,215 FFs) |
+| Whole chip | 133,836 LUTs (11.3%), 177,898 FFs, 1,754 RAMB36 (81.2%), 139 RAMB18, 32 DSP (8 Dec: 133,935 LUTs, 177,910 FFs; before the setup-path fix: 133,649 LUTs, 177,765 FFs) |
+| Routing / DRC | 285,302 nets fully routed, 0 errors; no critical or error DRCs (8 Dec: 285,455; before the setup-path fix: 285,017) |
 
 The plain build, the full-vs-plain comparison and the timing analysis are in
 `vcu118_bringup_machine.md`.
@@ -130,12 +141,13 @@ The plain build, the full-vs-plain comparison and the timing analysis are in
 
 | File | MD5 | SHA-256 |
 |---|---|---|
+| `vcu118_vortex.bit` (full, `rtl-freeze-2026-12-09`) | `3fe7a1638762de0df6ef2384978384d9` | `737622f7bc58b7ec8907fff13e331317155f4fce4b75c7e833e09c94a82e685a` |
 | `vcu118_vortex.bit` (full, `rtl-freeze-2026-12-08`) | `0dfaa6ed818d6ef9d511d94354f8f71c` | `3cf0524a3293774540289ba6fa5bc1ac14c458aad818195ca5d7758fc2a80f44` |
 | `vcu118_vortex.bit` (full, before the fix) | `212f40a5c8e9fef95b0c073a3bef03ba` | `1620f0b64dafce52b32c513c6b024e6bab73018bbbecb47072eda948cf61806c` |
 | `vcu118_vortex.ltx` (all builds) | `f92b6645262a80a21b10c66a29c06008` | |
 | `vecadd.bin` | `3906214c84c24f78c62751f0fdcc2c26` | `eb27c040a7a4247f0ef7d56ea899af8fab9e0ab1e7dfce4c13470f6723afc665` |
 | `vecadd.vxh` | `263042392b05ca736956089b96f3f871` | |
-| `vx_host.tcl` | `d5bb16831fdf6bd93eed52df817db983` (`rtl-freeze-2026-12-08`; first run: `181ce2df4b54dda3bb138cbe03824643`) | |
+| `vx_host.tcl` | `d5bb16831fdf6bd93eed52df817db983` (`rtl-freeze-2026-12-08` and `-09`; first run: `181ce2df4b54dda3bb138cbe03824643`) | |
 | `run_vecadd.sh` | `271462553aa12f160225ba14955e3be3` | bundle helper, not in the repo; it runs the command in section 4 |
 
 ## 4. Procedure
@@ -236,7 +248,8 @@ Checks:
 the full and enforce bitstreams at `rtl-freeze-2026-12-08`, gave the same
 output (`dst = 0 5 10 … 75`, 16 threads), exit code 0 and "DCR writes 17,
 PASSED". `RUN_CYCLES` was 12,486,638 on full, as before, and 12,486,690 on
-enforce.
+enforce. On the bitstreams of `rtl-freeze-2026-12-09` (10 Dec), the
+same again, with 12,486,638 on both (section 12).
 
 ## 6. Observations
 
@@ -339,6 +352,12 @@ Built with the same tools, directives and 100 MHz clock as the full build.
 | Vortex IP RAMB36 / RAMB18 / DSP | 856 / 138 / 32 | 856 / 138 / 32 |
 | Routing, DRC | fully routed; advisories only | fully routed; advisories only |
 
+| `rtl-freeze-2026-12-09` | full (control) | enforce |
+|---|---|---|
+| WNS (100 MHz) | +0.382 ns | +0.570 ns |
+| Vortex IP LUTs | 111,802 | 115,256 (+3.1 %) |
+| Vortex IP FFs | 141,485 | 141,987 (+0.4 %) |
+
 | Before the fix | full (control), 4 Dec | enforce, 7 Dec |
 |---|---|---|
 | WNS (100 MHz) | +0.569 ns | +0.559 ns |
@@ -353,6 +372,8 @@ caches.
 
 | File | MD5 |
 |---|---|
+| `vcu118_vortex.bit` (enforce, `rtl-freeze-2026-12-09`) | `b37e7bca7e20b5d6e855c88f779963e8` |
+| `vcu118_vortex.bit` (enforce, `rtl-freeze-2026-12-09`), SHA-256 | `2d67e0de46ec058dbd374d3579ed8e438bec9a575ce9c2e18c1ff2b235a486eb` |
 | `vcu118_vortex.bit` (enforce, `rtl-freeze-2026-12-08`) | `93410060f1b811194cccc6e223144c3b` |
 | `vcu118_vortex.bit` (enforce, `rtl-freeze-2026-12-08`), SHA-256 | `5858cd6d7910c991a175187d8e5c045252bdd872ff8e16b8f140a68d0dac7d50` |
 | `vcu118_vortex.bit` (enforce, before the fix) | `042ab76b64519d94e2784d89a1efa964` |
@@ -707,4 +728,65 @@ python3 check_squat.py --expect leak|held|denied
   cores, so there is no scrub. In the other modes the board gives 1,110
   and 35,793, as in section 9 (testbench: 17,324 or 17,430, and 25,424).
   These are not performance data.
+- **One run each.**
+
+## 12. Rerun after the IO-aperture fix (10 Dec)
+
+`rtl-freeze-2026-12-09` (`8dd1b53bd`) adds two RTL changes to
+`rtl-freeze-2026-12-08`:
+
+- **IO aperture.** The checker refuses a write to the IO aperture
+  (console ring, exit status) from a core whose taint is not empty, in
+  every label mode, and drops it like any denied write
+  (`VX_mem_checker.sv`). A confined kernel could otherwise print what it
+  read to its own host.
+- **Counter scrub.** The scrub at a kernel change also clears MCYCLE and
+  MINSTRET (`VX_scheduler.sv`).
+
+The four builds at that tag are in `SYNTH_HANDOFF.md`. Every board run of
+sections 5 and 9–11 (after the setup-path fix) was repeated on the full and
+enforce bitstreams, with the same files:
+
+| File | MD5 |
+|---|---|
+| `vcu118_vortex.bit` (full) | `3fe7a1638762de0df6ef2384978384d9` |
+| `vcu118_vortex.bit` (enforce) | `b37e7bca7e20b5d6e855c88f779963e8` |
+| `vcu118_vortex.ltx` | `f92b6645262a80a21b10c66a29c06008` |
+| `vx_host.tcl` | `d5bb16831fdf6bd93eed52df817db983` |
+| `vecadd.bin`, `twotenant.bin`, `confine.bin` | as in sections 3, 9 and 10 |
+| every `.vxh` | as on 8 Dec (sections 9–11) |
+
+| Run | enforce | full (control) |
+|---|---|---|
+| `vecadd` | PASSED, exit code 0 | PASSED, exit code 0 |
+| `twotenant` | `enforce` PASSED | `control` PASSED |
+| `confine` main, `--no-clean`, `--trusting` | `enforce` PASSED (3) | `control` PASSED (3) |
+| `squat` default | `held` PASSED | `held` PASSED |
+| `squat --ignore` | `leak` PASSED | `leak` PASSED |
+| `squat --no-squat` | `denied` PASSED | `leak` PASSED |
+
+Cross-checks:
+
+- All 60 board dumps are byte-identical to the 8 Dec board runs and to the
+  same scripts on the tag's Verilator testbench, which also passes all 16.
+- `RUN_CYCLES` equals the 8 Dec board run in every run but one: vecadd on
+  enforce gives 12,486,638 (12,486,690 on 8 Dec), the figure full gives
+  in every round. The testbench's counts are unchanged from 8 Dec in every
+  run. The 52-cycle difference on 8 Dec was not explained; it does not
+  recur.
+
+On the board host the runs are in
+`~/vcu118_board_bundle/f5_{enforce,full}/<run>/`, with `all.out`, the
+log of the eight runs per bitstream. The kit has them in
+`results/board/f5_{enforce,full}/`.
+
+### Caveats
+
+- **Neither change is exercised.** No script here has a tainted core write
+  the IO aperture, and none reads MCYCLE or MINSTRET after a kernel change.
+  These runs show the fix breaks nothing on the board. The changes
+  themselves are covered off the board: `confine -L -P` on SimX, rtlsim
+  and xrtsim, and `twotenant -L -C` on SimX and rtlsim (their commit
+  messages). A board case would need a host
+  script for each.
 - **One run each.**
