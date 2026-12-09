@@ -17,6 +17,10 @@ plus `-DSYNTHESIS -DVIVADO -DVX_CFG_EXT_F_DISABLE`, which the flow always adds.
 | `full_f4` | as `full` | 8 Dec 2026 |
 | `enforce_f4` | as `enforce` | 8 Dec 2026 |
 | `enforcent_f4` | as `notaint` | 8 Dec 2026 |
+| `plain_f5` | none | 10 Dec 2026 |
+| `full_f5` | as `full` | 10 Dec 2026 |
+| `enforce_f5` | as `enforce` | 10 Dec 2026 |
+| `enforcent_f5` | as `notaint` | 10 Dec 2026 |
 
 The first four builds are of `rtl-freeze-2026-12-04`. The four `_f4` builds
 are of `rtl-freeze-2026-12-08`, which adds the setup-path fix (the checker
@@ -56,8 +60,12 @@ checkpoints are over 100 MB each). They are on the licensed machine, in
 | `full_f4` | `0dfaa6ed818d6ef9d511d94354f8f71c` | `3cf0524a3293774540289ba6fa5bc1ac14c458aad818195ca5d7758fc2a80f44` | `adc6c33ebbe07adc5abc1287efd99ce2fff5a8adbf986f5d2dc8a0e12f532d20` (180,383,938) |
 | `enforce_f4` | `93410060f1b811194cccc6e223144c3b` | `5858cd6d7910c991a175187d8e5c045252bdd872ff8e16b8f140a68d0dac7d50` | `676e61c8001fa72d49d2997208988d51465b52fb79ef07b6e83c794ba1541a41` (181,725,079) |
 | `enforcent_f4` | `9d397a719b28f7510271b9fd85bace27` | `b89f67d173fee0e35cd00ec09de0e3f0cf0ceb78966cdf6e3b6d288f89fd0c58` | `92b0113fc28bde181d2621a44c81b25894c3483f010b24c0003958adb5673422` (180,602,355) |
+| `plain_f5` | `4f3d624a23220ca142d9d313d7f11f39` | `735a02faa5277a112f119ed1e56b05af27d06aaced0e1557e97c6f5dd7286185` | `16c36f0a53663a09bec99588eaad4c82e4082ab4227b475b9047bb12d167579e` (171,834,918) |
+| `full_f5` | `3fe7a1638762de0df6ef2384978384d9` | `737622f7bc58b7ec8907fff13e331317155f4fce4b75c7e833e09c94a82e685a` | `97b05fa6a4a38dfdcea397afda0fc0a25e9ea2425ba3722498b884dbd57bb90f` (180,492,571) |
+| `enforce_f5` | `b37e7bca7e20b5d6e855c88f779963e8` | `2d67e0de46ec058dbd374d3579ed8e438bec9a575ce9c2e18c1ff2b235a486eb` | `f34448be0751b620d737d93fba2fe6a61f4236b4751a48156ee013e941ab7251` (182,259,175) |
+| `enforcent_f5` | `e1d82ede93fc7921c50854f372130162` | `c89d06a8ef80d59e788a984af2b2f8443ac2aa27e5315a6c4a33b4d69f79be35` | `2d8b68600af69ec5d74a100c88bf132436d3f09034f931c9516f00828bf91714` (181,451,790) |
 
-All eight builds share the same `vcu118_vortex.ltx`, MD5
+All twelve builds share the same `vcu118_vortex.ltx`, MD5
 `f92b6645262a80a21b10c66a29c06008`. The `full` and `enforce` bitstreams
 are the ones in `board_run.md` §§5, 9, 10 and the "before the fix" runs of
 §11. The `full_f4` and `enforce_f4` bitstreams are the ones the board runs
@@ -83,3 +91,25 @@ same 31 DRC violations as the earlier builds:
 
 `enforcent_f4` is `notaint` rebuilt at the new tag (enforce without taint,
 for `area_analysis.md` §7). It was not run on the board.
+
+## After the IO-aperture fix (`rtl-freeze-2026-12-09`)
+
+The four `_f5` builds are of `rtl-freeze-2026-12-09` (`8dd1b53bd`), built
+at that commit. The tag adds two RTL changes to `rtl-freeze-2026-12-08`:
+the checker refuses a write to the IO aperture (console, exit status) from
+a tainted core, and the scrub at a kernel change clears MCYCLE and
+MINSTRET. Same configurations, flow, Vivado version and kernel image as
+the `_f4` builds. All meet timing at 100 MHz, are fully routed and have
+the same 31 DRC violations:
+
+| Build | WNS | WHS | Routed nets |
+|---|---|---|---|
+| `plain_f5` | +0.404 ns | +0.009 ns | 269,690, 0 errors |
+| `full_f5` | +0.382 ns | +0.009 ns | 285,302, 0 errors |
+| `enforce_f5` | +0.570 ns | +0.010 ns | 286,271, 0 errors |
+| `enforcent_f5` | +0.364 ns | +0.010 ns | 284,551, 0 errors |
+
+The `full_f5` and `enforce_f5` bitstreams are the ones in `../board/f5_*`.
+`enforcent_f5` was not run on the board. The `_f5` checkpoints are in
+`build_<b>_f5/hw/syn/xilinx/vcu118/project_1/project_1.runs/impl_1/` of
+the `setup-fix` worktree on the licensed machine.
