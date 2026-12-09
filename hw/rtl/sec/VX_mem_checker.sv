@@ -84,6 +84,9 @@ module VX_mem_checker import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     input  wire [31:0]               req_core,
     // An instruction fetch: judged against X rather than R (header v2, T9).
     input  wire                      req_fetch,
+    // The requesting core's taint: a tainted core may not write the IO
+    // aperture (console, exit status), which carries no header of its own.
+    input  wire [CHK_TENANTS-1:0]    req_taint,
     // S6 (CP path only; see S6_ENABLE).
     input  wire                      req_export,
     input  wire                      req_copy,
@@ -258,7 +261,7 @@ module VX_mem_checker import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     wire lat_busy = (lat_cnt != '0);
 
     // S1 holds the request while its policy answer resolves.
-    reg                      s1_valid, s1_rw, s1_bypass;
+    reg                      s1_valid, s1_rw, s1_bypass, s1_io_tainted;
     reg [`VX_CFG_MEM_ADDR_WIDTH-1:0] s1_addr;
     reg [CHK_OWNER_W-1:0]    s1_owner;
     reg [31:0]               s1_core;
@@ -333,6 +336,8 @@ module VX_mem_checker import VX_gpu_pkg::*, VX_sec_pkg::*; #(
             s1_copy   <= req_copy;
             s1_fetch  <= req_fetch;
             s1_bypass <= req_is_io;
+            // IO is never cached, so no writeback can carry another core's taint here.
+            s1_io_tainted <= is_io_addr && req_rw && (req_taint != '0);
             s1_tag    <= req_tag;
             s1_data   <= req_data;
             s1_byteen <= req_byteen;
@@ -382,7 +387,10 @@ module VX_mem_checker import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         assign s6_refuse = 1'b0;
         `UNUSED_VAR ({s1_export, s1_copy})
     end
-    wire denied     = s1_valid && ~s1_bypass && (~authorized || s6_refuse) && (LABEL_MODE == 0);
+    // An IO write is judged here in every label mode: no cache level holds it.
+    wire io_refuse  = s1_valid && s1_bypass && s1_io_tainted;
+    wire denied     = (s1_valid && ~s1_bypass && (~authorized || s6_refuse) && (LABEL_MODE == 0))
+                   || io_refuse;
 
     // Under enforcement a denied request is NOT forwarded to DRAM: a read is
     // answered with poison instead (fast-fail, no DRAM round trip) and a write
@@ -498,7 +506,7 @@ module VX_mem_checker import VX_gpu_pkg::*, VX_sec_pkg::*; #(
                 labeled_passed_r <= labeled_passed_r + 1;
             end
             reqs_r <= reqs_r + 1;
-            if (s1_bypass) begin
+            if (s1_bypass && ~io_refuse) begin
                 bypassed_r <= bypassed_r + 1;
             end else begin
                 checked_r <= checked_r + 1;

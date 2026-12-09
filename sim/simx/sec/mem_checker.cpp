@@ -863,6 +863,18 @@ private:
     // Only global device memory carries a buffer header; IO and local-mem
     // traffic is structurally outside the policy and passes untouched.
     if (req.addr_type() != AddrType::Global) {
+      // The IO aperture (console, exit status) carries no header, so a
+      // tainted tenant's write to it is refused here, as in the RTL checker.
+      if (config_.taint && req.is_write() && req.addr_type() == AddrType::IO) {
+        const uint32_t eid = this->tenant_of(req.hart_id);
+        if (eid < MAX_TAINT_EIDS && taint_[eid] != 0) {
+          ++perf_stats_.checked;
+          ++perf_stats_.denies;
+          ++perf_stats_.taint_denies;
+          *allowed = false;
+          return 0;
+        }
+      }
       ++perf_stats_.bypassed;
       return 0;
     }

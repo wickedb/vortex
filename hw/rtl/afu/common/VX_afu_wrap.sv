@@ -957,6 +957,7 @@ module VX_afu_wrap import VX_gpu_pkg::*; #(
             .req_owner      (MEM_OWNER_WIDTH'(cp_req_issuer)),
             .req_fetch      (1'b0),
             .req_core       ('0),   // no core: every stack access is denied
+            .req_taint      ('0),   // the CP's own reads carry S6, not a core's taint
             .req_export     (cp_req_export),
             .req_copy       (cp_req_copy),
             .req_tag        (cp_mem_req_tag),
