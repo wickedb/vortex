@@ -46,10 +46,15 @@ typedef struct {
   uint64_t t1_addr;      // tenant 1's buffer (claimed for eid 1)
   uint64_t probe_addr;   // shared: the value each task read from secret[idx]
   uint64_t origin_addr;  // shared: the core id each task ran on
-  // -L (one launch per tenant): which tenant's half this launch runs. Without
+  // -L -C: each task also records its core's MCYCLE and MINSTRET on entry and
+// exit into ctr_addr (4 words per task). The tenant change scrubs them, so
+// tenant 1 must never see a count that continues tenant 0's.
+//
+// -L (one launch per tenant): which tenant's half this launch runs. Without
   // -L the kernel acts as the tenant of the core it runs on (test mode).
   uint32_t role;
   uint32_t by_core;
+  uint64_t ctr_addr;     // -L -C: per-task counters; 0 = off
 } kernel_arg_t;
 
 #endif

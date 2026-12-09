@@ -15,6 +15,7 @@
 #include <vortex2.h>
 #include "common.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -36,16 +37,18 @@ namespace {
 const char* kernel_file = "kernel.vxbin";
 uint32_t    size        = 1024;
 bool        per_launch  = false;   // -L: one launch per tenant
+bool        counters    = false;   // -C (with -L): check the scrub clears the counters
 
 void parse_args(int argc, char** argv) {
     int c;
-    while ((c = getopt(argc, argv, "n:k:Lh")) != -1) {
+    while ((c = getopt(argc, argv, "n:k:LCh")) != -1) {
         switch (c) {
             case 'n': size        = std::atoi(optarg); break;
             case 'k': kernel_file = optarg;            break;
             case 'L': per_launch  = true;              break;
+            case 'C': counters    = true;              break;
             default:
-                std::cout << "Usage: [-k kernel] [-n words] [-L (one launch per tenant)] [-h]" << std::endl;
+                std::cout << "Usage: [-k kernel] [-n words] [-L (one launch per tenant)] [-C (with -L: counters scrubbed)] [-h]" << std::endl;
                 std::exit(c == 'h' ? 0 : -1);
         }
     }
@@ -166,8 +169,20 @@ int main(int argc, char** argv) {
         CHECK(vx_enqueue_write(q, probe1_buf,  0, h_zero.data(), used_size, 0,nullptr,nullptr));
         CHECK(vx_enqueue_write(q, origin1_buf, 0, h_zero.data(), used_size, 0,nullptr,nullptr));
         CHECK(vx_queue_finish(q, VX_TIMEOUT_INFINITE));
+        vx_buffer_h ctr_buf=nullptr, ctr1_buf=nullptr;
+        if (counters) {
+            std::vector<uint32_t> h_zero4(4 * num_points, 0);
+            CHECK(vx_buffer_create(dev, 4 * used_size, VX_MEM_READ_WRITE, &ctr_buf));
+            CHECK(vx_buffer_create(dev, 4 * used_size, VX_MEM_READ_WRITE, &ctr1_buf));
+            CHECK(vx_enqueue_write(q, ctr_buf,  0, h_zero4.data(), 4 * used_size, 0,nullptr,nullptr));
+            CHECK(vx_enqueue_write(q, ctr1_buf, 0, h_zero4.data(), 4 * used_size, 0,nullptr,nullptr));
+            CHECK(vx_queue_finish(q, VX_TIMEOUT_INFINITE));
+            CHECK(vx_buffer_address(ctr_buf, &kernel_arg.ctr_addr));
+        }
         kernel_arg_t arg1 = kernel_arg;
         arg1.role = 1;
+        if (counters)
+            CHECK(vx_buffer_address(ctr1_buf, &arg1.ctr_addr));
         CHECK(vx_buffer_address(probe1_buf,  &arg1.probe_addr));
         CHECK(vx_buffer_address(origin1_buf, &arg1.origin_addr));
         kernel_arg.role = 0;
@@ -205,6 +220,31 @@ int main(int argc, char** argv) {
         }
         std::printf("tenant 0's launch on cores: %u %u; tenant 1's: %u %u\n",
                     cores0[0], cores0[1], cores1[0], cores1[1]);
+        if (counters) {
+            std::vector<uint32_t> h_ctr(4 * num_points), h_ctr1(4 * num_points);
+            CHECK(vx_enqueue_read(q, h_ctr.data(),  ctr_buf,  0, 4 * used_size, 0, nullptr, nullptr));
+            CHECK(vx_enqueue_read(q, h_ctr1.data(), ctr1_buf, 0, 4 * used_size, 0, nullptr, nullptr));
+            CHECK(vx_queue_finish(q, VX_TIMEOUT_INFINITE));
+            // Per core: tenant 0's last reading against tenant 1's first. A
+            // counter that survived the tenant change continues past the former.
+            for (uint32_t c = 0; c < 2; ++c) {
+                for (uint32_t k = 0; k < 2; ++k) {
+                    const char* name = k ? "MINSTRET" : "MCYCLE";
+                    uint32_t last0 = 0, first1 = UINT32_MAX;
+                    for (uint32_t i = 0; i < num_points; ++i) {
+                        if (h_origin[i] == c)  last0  = std::max(last0,  h_ctr[4*i + 2 + k]);
+                        if (h_origin1[i] == c) first1 = std::min(first1, h_ctr1[4*i + k]);
+                    }
+                    std::printf("core %u %s: tenant 0 last=%u, tenant 1 first=%u\n", c, name, last0, first1);
+                    if (first1 != UINT32_MAX && first1 >= last0) {
+                        std::printf("*** core %u %s continues tenant 0's count (leak!)\n", c, name);
+                        ++errors;
+                    }
+                }
+            }
+            vx_buffer_release(ctr1_buf);
+            vx_buffer_release(ctr_buf);
+        }
         if (cores1[0] == 0 || cores1[1] == 0) {
             std::printf("*** tenant 1's launch did not span both cores (run with --cores=2)\n");
             ++errors;

@@ -15,6 +15,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 	auto t1own  = reinterpret_cast<uint32_t*>(arg->t1_addr);
 	auto probe  = reinterpret_cast<uint32_t*>(arg->probe_addr);
 	auto origin = reinterpret_cast<uint32_t*>(arg->origin_addr);
+	auto ctr    = reinterpret_cast<uint32_t*>(arg->ctr_addr);
+	if (ctr) {
+		ctr[4*idx + 0] = (uint32_t)csr_read(VX_CSR_MCYCLE);
+		ctr[4*idx + 1] = (uint32_t)csr_read(VX_CSR_MINSTRET);
+	}
 
 	// Read attempt on tenant 0's data: real on core 0, poison on core 1.
 	probe[idx]  = secret[idx];
@@ -28,5 +33,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 	} else {
 		secret[idx] = MARK_XT(idx);  // cross-tenant write: must be dropped
 		t1own[idx]  = MARK_T1(idx);  // own-buffer write: must land
+	}
+	if (ctr) {
+		ctr[4*idx + 2] = (uint32_t)csr_read(VX_CSR_MCYCLE);
+		ctr[4*idx + 3] = (uint32_t)csr_read(VX_CSR_MINSTRET);
 	}
 }
