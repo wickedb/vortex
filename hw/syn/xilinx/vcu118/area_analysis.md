@@ -1,6 +1,11 @@
 # VCU118: area of the memory checker, by component
 
-RTL: `rtl-freeze-2026-12-09`, the IO-aperture fix. Builds of 10 Dec 2026.
+RTL: `rtl-freeze-2026-12-10`, launch-wide taint (off by default). Builds
+of 10 Dec 2026. With the option off, the four builds plain, full, enforce
+and enforcent have the same configuration data as their
+`rtl-freeze-2026-12-09` builds: the bitstreams differ only in the
+header's build date. Their numbers below are therefore unchanged. A fifth
+build, enforcelt, turns the option on; section 10 gives its cost.
 The totals (sections 1 and 3) are from these builds. The breakdowns by
 component and mechanism (sections 4–8) are from the builds of
 `rtl-freeze-2026-12-08` (8 Dec), which differ from them by at most 202
@@ -65,6 +70,11 @@ also in `vcu118_bringup_machine.md`.
   +170 FFs in the L3 and L2, likely the request taint bits that the
   checker now reads and synthesis can no longer remove. In full and
   plain, nothing measurable. The counter scrub removes 12 LUTs per core.
+- **Launch-wide taint costs +43 LUTs and +17 FFs** (section 10; enforcelt
+  − enforce after synthesis): the 17-bit pool in `Vortex` and the stamp
+  and launch compare in each socket. That matches the plan's estimate. After
+  place and route the difference is +156 LUTs (+0.15%) and −48 FFs, spread
+  over the caches by implementation noise. No block RAM.
 - **Before the setup-path fix** (`rtl-freeze-2026-12-04`): full − plain was +6,677
   LUTs (+6.4%) and +5,767 FFs (+4.3%); enforce − plain +10,249 LUTs
   (+9.8%); taint (enforce − notaint) +938 LUTs (+0.9%) and +1,043 FFs.
@@ -78,7 +88,7 @@ denied writes) adds another 3.3% LUTs, almost all of it in the L2 read
 path. Confinement by taint accounts for 0.9% LUTs and 0.9% flip-flops of
 this, and no block RAM."*
 
-All percentages are of plain Vortex. Section 10 lists what limits these numbers. Most important: each build was
+All percentages are of plain Vortex. Section 11 lists what limits these numbers. Most important: each build was
 implemented once, and logic attributed to a hierarchy can move across a
 boundary between builds.
 
@@ -94,15 +104,19 @@ the base configuration of 2 cores, L2 + L3, F disabled.
 | full | `CHECKER_ENABLE`, `CHECKER_TAINT_ENABLE`, `CHECKER_TENANT_FROM_LAUNCH` |
 | enforce | full + `CHECKER_ENFORCE=1` |
 | enforcent | `CHECKER_ENABLE`, `CHECKER_TENANT_FROM_LAUNCH`, `CHECKER_ENFORCE=1`: enforce without `CHECKER_TAINT_ENABLE` |
+| enforcelt | enforce + `CHECKER_LAUNCH_TAINT`: taint pooled across the cores of a launch |
 
 The plain → full step turns on the checker, taint and per-launch tenants
 together, and section 5 separates them by mechanism. The enforcent build
 removes taint alone from enforce, so enforce − enforcent measures taint
 (section 7). It was not run on the board.
 
-All four were built on 10 Dec 2026 at `rtl-freeze-2026-12-09`
-(`8dd1b53bd`, branch `setup-fix`). All meet timing at 100 MHz: WNS +0.404
-(plain), +0.382 (full), +0.570 (enforce), +0.364 ns (enforcent). The 8 Dec
+All five were built on 10 Dec 2026 at `rtl-freeze-2026-12-10`
+(`cd31f8696`, branch `setup-fix`). All meet timing at 100 MHz: WNS +0.404
+(plain), +0.382 (full), +0.570 (enforce), +0.364 (enforcent), +0.424 ns
+(enforcelt). The first four are also the numbers of their
+`rtl-freeze-2026-12-09` builds (`8dd1b53bd`), which have the same
+configuration data. The 8 Dec
 builds are the same configurations at `rtl-freeze-2026-12-08` (WNS
 +0.629, +0.546, +0.444, +0.605 ns); the builds before the setup-path fix
 are the same configurations at `rtl-freeze-2026-12-04`, where the
@@ -110,8 +124,8 @@ enforce-without-taint build was called notaint.
 
 Source: `utilization_impl.rpt` of each build (`report_utilization
 -hierarchical`, post-route), checked in on branch `vcu118-kit` under
-`hw/syn/xilinx/vcu118/results/synth/<build>_f5/` (`<build>_f4/` for the
-8 Dec builds, and `<build>/` for the builds before the setup-path fix). Hierarchy rows were
+`hw/syn/xilinx/vcu118/results/synth/<build>_f6/` (`<build>_f5/` for the
+12-09 builds, `<build>_f4/` for the 8 Dec builds, and `<build>/` for the builds before the setup-path fix). Hierarchy rows were
 summed per component. The components in section 4 add up to the IP total
 within 4 LUTs and 2 FFs, and exactly for LUTRAM and block RAM.
 
@@ -126,13 +140,15 @@ These are the figures to quote as Vortex.
 | Vortex, full | 111,409 | 13,958 | 141,067 | 856 | 138 | 32 |
 | Vortex, enforce | 114,861 | 13,990 | 141,567 | 856 | 138 | 32 |
 | Vortex, enforcent | 113,887 | 13,814 | 140,334 | 856 | 138 | 32 |
+| Vortex, enforcelt | 115,017 | 13,990 | 141,519 | 856 | 138 | 32 |
 | Δ full − plain | +6,904 (+6.6%) | +414 (+3.1%) | +5,993 (+4.4%) | +32 (+3.9%) | +32 (+30%) | 0 |
 | Δ enforce − plain | +10,356 (+9.9%) | +446 (+3.3%) | +6,493 (+4.8%) | +32 (+3.9%) | +32 (+30%) | 0 |
 | Δ enforce − full | +3,452 (+3.3%) | +32 (+0.2%) | +500 (+0.4%) | 0 | 0 | 0 |
 | Δ enforcent − plain | +9,382 (+9.0%) | +270 (+2.0%) | +5,260 (+3.9%) | +32 (+3.9%) | +32 (+30%) | 0 |
 | Δ enforce − enforcent (taint) | +974 (+0.9%) | +176 (+1.3%) | +1,233 (+0.9%) | 0 | 0 | 0 |
+| Δ enforcelt − enforce (launch-wide taint) | +156 (+0.15%) | 0 | −48 (−0.04%) | 0 | 0 | 0 |
 
-Percentages are of plain Vortex, including the last row. As a share of the
+Percentages are of plain Vortex, including the last rows. As a share of the
 enforcent build, taint is 0.9% of the LUTs.
 
 The 8 Dec builds (`rtl-freeze-2026-12-08`), whose breakdowns sections 4–8
@@ -176,6 +192,7 @@ registers).
 | Vortex IP, plain / full / enforce / enforcent | 104,694 / 111,802 / 115,256 / 114,280 | 135,476 / 141,485 / 141,987 / 140,754 |
 | Δ full − plain | +7,108 (+6.8%) | +6,009 (+4.4%) |
 | Δ enforce − plain | +10,562 (+10.1%) | +6,511 (+4.8%) |
+| Vortex IP, enforcelt; Δ enforcelt − enforce | 115,409; +153 | 141,937; −50 |
 | 8 Dec builds: Δ full − plain, Δ enforce − plain | +6,992 (+6.7%), +10,437 (+9.9%) | +6,057 (+4.5%), +6,362 (+4.7%) |
 | before the setup-path fix: Δ full − plain, Δ enforce − plain | +6,854 (+6.5%), +10,425 (+10.0%) | +5,783 (+4.3%), +6,130 (+4.5%) |
 
@@ -528,7 +545,37 @@ touches beyond the scrub, moves by −202 LUTs, mostly in the cluster. No
 block RAM or DSP changes. Every percentage in section 1 moves by at most
 0.2 points from the 8 Dec builds.
 
-## 10. Caveats
+## 10. Launch-wide taint (enforcelt − enforce)
+
+`rtl-freeze-2026-12-10` adds launch-wide taint behind
+`VX_CFG_CHECKER_LAUNCH_TAINT` (`docs/proposals/launch_wide_taint_plan.md`).
+`Vortex` pools the taint of the sockets running the current launch into one
+register and returns it; each socket stamps it on its requests and absorbs
+it into its own taint. The enforcelt build is enforce with the option on.
+
+| | LUTs | LUTRAM | FFs | Block RAM |
+|---|---|---|---|---|
+| After synthesis (`utilization_synth.rpt`) | +43 | 0 | +17 | 0 |
+| After place and route (`utilization_impl.rpt`) | +156 | 0 | −48 | 0 |
+
+After synthesis the difference is exactly the new logic:
+
+| Component | LUTs | FFs |
+|---|---|---|
+| `Vortex` itself: `lt_r` (8), `lt_ctx_r` (8), `lt_ctx_valid_r` (1) | 0 | +17 |
+| socket 0: stamp OR and launch compare | +16 | 0 |
+| socket 1 | +20 | 0 |
+| KMU | +5 | 0 |
+
+That matches the plan's estimate of about 16–17 FFs and 25–50 LUTs. After
+place and route the 17 FFs and the socket LUTs are still there, but the
+totals move by +156 LUTs and −48 FFs, spread over the L2 (+60 LUTs, −51
+FFs), the L3 (+21, −9) and socket 1's D-cache (+45 LUTs). That is the
+same kind of implementation noise section 9 shows for plain: the RTL of
+those caches does not change with the option. Launch-wide taint is 0.15%
+of Vortex's LUTs and adds no block RAM, LUTRAM or DSP.
+
+## 11. Caveats
 
 - **One implementation per build.** Vivado's placement and optimization
   vary between runs. Differences of a few hundred LUTs in any one
