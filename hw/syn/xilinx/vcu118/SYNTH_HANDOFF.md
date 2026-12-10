@@ -7,7 +7,7 @@ what to bring back.
 
 ## Goal
 
-Get post-route area and timing for four builds on the VCU118's device
+Get post-route area and timing for five builds on the VCU118's device
 (`xcvu9p-flga2104-2L-e`), using the same block design and settings for all:
 
 | Build | `VX_CONFIGS` |
@@ -16,16 +16,24 @@ Get post-route area and timing for four builds on the VCU118's device
 | **full** (the default) | plain + `-DVX_CFG_CHECKER_ENABLE -DVX_CFG_CHECKER_TAINT_ENABLE -DVX_CFG_CHECKER_TENANT_FROM_LAUNCH` |
 | **enforce** | full + `-DVX_CFG_CHECKER_ENFORCE=1` |
 | **enforcent** | enforce without `-DVX_CFG_CHECKER_TAINT_ENABLE`: isolates taint's area |
+| **enforcelt** | enforce + `-DVX_CFG_CHECKER_LAUNCH_TAINT`: isolates launch-wide taint's area and timing |
 
 The paper reports enforce − plain for the checker's area, and enforce −
-enforcent for taint's. Each build also gives a bitstream. The board uses
-full (the report-only control) and enforce (step 7, `board_run.md`).
+enforcent for taint's, and enforcelt − enforce for launch-wide taint's.
+Each build also gives a bitstream. The board uses enforce and enforcelt
+(step 7, `board_run.md` §13); up to `rtl-freeze-2026-12-09` it used full
+(the report-only control) and enforce.
 
-Revision: tag `rtl-freeze-2026-12-09` (`8dd1b53bd`) on branch `setup-fix`.
-Its RTL is `rtl-freeze-2026-12-08` plus two changes of 9 Dec: the checker
+Revision: tag `rtl-freeze-2026-12-10` (`cd31f8696`) on branch `setup-fix`.
+It adds launch-wide taint behind `VX_CFG_CHECKER_LAUNCH_TAINT`, off by
+default (`launch_taint_handoff.md`); with it off, the first four builds
+have the same configuration data as at the previous tag. The 10 Dec
+builds of this tag are in trees `build_<build>_f6`.
+
+`rtl-freeze-2026-12-09` (`8dd1b53bd`) is `rtl-freeze-2026-12-08` plus two changes of 9 Dec: the checker
 refuses a tainted core's writes to the IO aperture (console, exit status),
-and the scrub at a kernel change clears MCYCLE and MINSTRET. The 10 Dec
-builds (trees `build_<build>_f5`) are of this tag.
+and the scrub at a kernel change clears MCYCLE and MINSTRET. Its builds
+are in trees `build_<build>_f5`.
 
 `rtl-freeze-2026-12-08` (`4ece03874`, the 8 Dec builds) is
 `rtl-freeze-2026-12-04` plus the setup-path fix of 8 Dec: a
@@ -48,7 +56,7 @@ plus F1 (a self-aliasing claim is refused).
 ## 1. Clone
 
 ```
-git clone -b setup-fix <repo-url> vortex           # then: git checkout rtl-freeze-2026-12-09
+git clone -b setup-fix <repo-url> vortex           # then: git checkout rtl-freeze-2026-12-10
 cd vortex
 ```
 
@@ -74,10 +82,10 @@ No submodules are needed: the board build doesn't use `third_party/`.
 
 ## 3. Configure the build trees
 
-One tree per build (the 10 Dec trees were named `build_<build>_f5`, the 8 Dec ones `build_<build>_f4`):
+One tree per build (the `rtl-freeze-2026-12-10` trees were named `build_<build>_f6`, the 12-09 ones `build_<build>_f5`, the 8 Dec ones `build_<build>_f4`):
 
 ```
-for b in build_plain build_full build_enforce build_enforcent; do
+for b in build_plain build_full build_enforce build_enforcent build_enforcelt; do
   mkdir -p $b && (cd $b && ../configure --xlen=32 --tooldir=$HOME/tools)
 done
 export VORTEX_HOME=$PWD
