@@ -1,0 +1,5 @@
+LT lt_r: cells=8 worst_from=5.511 worst_to=4.895
+LT lt_ctx_r: cells=8 worst_from=3.462 worst_to=7.576
+LT lt_ctx_valid_r: cells=1 worst_from=3.735 worst_to=7.577
+LT taint_r c0s0: cells=8 worst_from=5.806 worst_to=4.935
+LT taint_r c0s1: cells=8 worst_from=5.802 worst_to=4.887

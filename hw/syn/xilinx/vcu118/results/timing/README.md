@@ -92,3 +92,28 @@ least +4.361 ns (full, into `refused_r`) and +4.669 ns (enforce, into
 `power_{plain,enforce}_f5.rpt`: 5.610 W and 5.385 W on chip (Vortex IP
 2.071 and 1.861 W), vectorless, Medium confidence. As with `_f4`, the
 estimate puts enforce below plain and is not a power cost for the checker.
+
+## Launch-wide taint (`rtl-freeze-2026-12-10`)
+
+The `_f6` files are the same analysis on the five builds at that tag
+(`../synth/*_f6`), run on 10 Dec 2026 with the same scripts, plus
+`lt_cells.tcl`: the worst setup slack from and to launch-wide taint's
+registers, the pool in `Vortex` (`lt_r`, `lt_ctx_r`, `lt_ctx_valid_r`) and
+each socket's `taint_r` (`lt_cells_{full,enforce,enforcelt}_f6.txt`).
+
+For plain, full, enforce and enforcent the option is off, and every output
+(`vx_paths`, worst slack, `fix_cells`, power) is identical to `_f5`.
+
+| | enforce_f6 | enforcelt_f6 |
+|---|---|---|
+| Worst Vortex path, slack | +1.207 ns | +1.347 ns |
+| Median slack of the 1,000 | 2.049 ns | 2.283 ns |
+| Checker/label paths among the 1,000 | 5 | 0 |
+| Worst slack into or out of `chk_inst` | +2.662 ns | +2.643 ns |
+| Worst slack into or out of label cells | +2.654 ns | +2.576 ns |
+| `lt_r` / `lt_ctx_r` / `lt_ctx_valid_r`, worst | no cells | +4.895 / +3.462 / +3.735 ns |
+| socket `taint_r`, worst | +4.046 ns | +4.887 ns |
+
+No launch-taint register is on any of enforcelt's 1,000 worst Vortex paths.
+`power_enforcelt_f6.rpt`: 5.344 W on chip (Vortex IP 1.814 W), vectorless,
+Medium confidence; like the others, not a power cost.

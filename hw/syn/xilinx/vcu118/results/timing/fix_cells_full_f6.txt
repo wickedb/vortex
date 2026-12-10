@@ -1,0 +1,5 @@
+FIX seq_r: cells=16 worst_from=8.92 worst_to=4.457
+FIX refused_r: cells=8 worst_from=8.981 worst_to=4.361
+FIX ins_iss: cells=3 worst_from=6.928 worst_to=7.304
+FIX pend_fifo: cells=28 worst_from=2.243 worst_to=5.008
+FIX ctrl_setup: no cells
