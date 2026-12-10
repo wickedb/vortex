@@ -8,8 +8,8 @@ file records the results, what was different from the handoff, and how to get
 
 | | |
 |---|---|
-| Revision | `rtl-freeze-2026-12-09` (`8dd1b53bd`, branch `setup-fix`): the IO-aperture fix and the counter scrub. Earlier: `rtl-freeze-2026-12-08`, the setup-path fix, and before it `rtl-freeze-2026-12-04` plus the XDC fix `1e18342db` (below) |
-| Builds | plain, full, enforce, and enforcent (enforce without taint, for area only). The board uses full and enforce |
+| Revision | `rtl-freeze-2026-12-10` (`cd31f8696`, branch `setup-fix`): launch-wide taint, off by default. With it off, plain, full, enforce and enforcent have the same configuration data as at `rtl-freeze-2026-12-09` (`8dd1b53bd`, the IO-aperture fix and the counter scrub). Earlier: `rtl-freeze-2026-12-08`, the setup-path fix, and before it `rtl-freeze-2026-12-04` plus the XDC fix `1e18342db` (below) |
+| Builds | plain, full, enforce, enforcent (enforce without taint, for area only) and enforcelt (enforce with launch-wide taint). The board uses enforce and enforcelt (full and enforce up to 12-09) |
 | Tool | **Vivado 2023.1** (not 2019.2: the licensed machine has no 2019.2, and its 2020.2 has no xcvu9p device). Same version and settings for every build |
 | Part / board | `xcvu9p-flga2104-2L-e`, board files `xilinx.com:vcu118:part0:2.3` |
 | Clock | 100 MHz (`CLK_FREQ_MHZ` default), `OPT_LEVEL=3`, `MAX_JOBS=4` |
@@ -25,7 +25,14 @@ file records the results, what was different from the handoff, and how to get
 | Routing | 285,302 nets, 0 errors | 286,271 nets, 0 errors | 269,690 nets, 0 errors |
 | DRC | 0 critical or error | 0 critical or error | 0 critical or error |
 
-The enforcent build: WNS +0.364 ns, 284,551 nets, 0 errors. 8 Dec builds:
+The enforcent build: WNS +0.364 ns, 284,551 nets, 0 errors. The enforcelt
+build: WNS +0.424 / 0 / +0.009 ns (≈ 104.4 MHz), 286,218 nets, 0 errors,
+0 critical DRC; its critical path is the LOW block-RAM window's read data
+(`low_mem` → `low_ctrl`, 2 LUT levels), also harness. Its Vortex IP has
+115,409 LUTs and 141,937 FFs: +153 LUTs and −50 FFs against enforce after
+place and route, +43 LUTs and +17 FFs after synthesis
+(`area_analysis.md` §10). These figures are the same for the 12-09 and
+12-10 builds of the first four configurations. 8 Dec builds:
 full +0.546, enforce +0.444, plain +0.629, enforcent +0.605 ns.
 
 `vortex` subtree, post-route. This is the board's Vortex IP: Vortex, its AXI
@@ -44,12 +51,12 @@ Whole chip: full 133,836 LUTs and 1,754 RAMB36 (81%); plain 126,733 LUTs and
 The split per component (L2, L3, sockets, checkers), enforce and the cost
 of each fix are in `area_analysis.md`.
 
-Reports, per tree, in `build_{plain,full,enforce,enforcent}_f5/hw/syn/xilinx/vcu118/`
+Reports, per tree, in `build_{plain,full,enforce,enforcent,enforcelt}_f6/hw/syn/xilinx/vcu118/`
 of the `setup-fix` worktree on the licensed machine, and checked in on
-branch `vcu118-kit` under `results/synth/<build>_f5/` (the 8 Dec builds
-under `<build>_f4/`): `utilization_synth.rpt`, `utilization_impl.rpt`,
+branch `vcu118-kit` under `results/synth/<build>_f6/` (the 12-09 builds
+under `<build>_f5/`, the 8 Dec builds under `<build>_f4/`): `utilization_synth.rpt`, `utilization_impl.rpt`,
 `timing.rpt`, `route.rpt`, `drc.rpt`, `build.out`. The board bitstreams
-are the full and enforce builds' `vcu118_vortex.bit` + `vcu118_vortex.ltx`
+are the enforce and enforcelt builds' `vcu118_vortex.bit` + `vcu118_vortex.ltx`
 (MD5 in `board_run.md`).
 
 ### Timing: full vs plain
