@@ -1,8 +1,10 @@
 # Launch-wide taint
 
 Status: built behind `VX_CFG_CHECKER_LAUNCH_TAINT` (off by default) at
-`rtl-freeze-2026-12-10`; FPGA area and timing pending (`enforcelt` in
-`hw/syn/xilinx/vcu118/launch_taint_handoff.md`). Planned 10 Dec 2026 against
+`rtl-freeze-2026-12-10`. VCU118 `enforcelt` build: +43 LUTs and +17 FFs
+after synthesis, WNS +0.424 ns, no launch-taint path among Vortex's 1,000
+worst (least slack +3.46 ns), board runs unchanged
+(`hw/syn/xilinx/vcu118/area_analysis.md` §10, `board_run.md` §13). Planned 10 Dec 2026 against
 `rtl-freeze-2026-12-09` (`8dd1b53bd`).
 
 ## As built (differs from the design below)
