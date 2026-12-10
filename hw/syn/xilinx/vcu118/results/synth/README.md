@@ -21,6 +21,11 @@ plus `-DSYNTHESIS -DVIVADO -DVX_CFG_EXT_F_DISABLE`, which the flow always adds.
 | `full_f5` | as `full` | 10 Dec 2026 |
 | `enforce_f5` | as `enforce` | 10 Dec 2026 |
 | `enforcent_f5` | as `notaint` | 10 Dec 2026 |
+| `plain_f6` | none | 10 Dec 2026 |
+| `full_f6` | as `full` | 10 Dec 2026 |
+| `enforce_f6` | as `enforce` | 10 Dec 2026 |
+| `enforcent_f6` | as `notaint` | 10 Dec 2026 |
+| `enforcelt_f6` | enforce + `CHECKER_LAUNCH_TAINT` | 10 Dec 2026 |
 
 The first four builds are of `rtl-freeze-2026-12-04`. The four `_f4` builds
 are of `rtl-freeze-2026-12-08`, which adds the setup-path fix (the checker
@@ -64,8 +69,13 @@ checkpoints are over 100 MB each). They are on the licensed machine, in
 | `full_f5` | `3fe7a1638762de0df6ef2384978384d9` | `737622f7bc58b7ec8907fff13e331317155f4fce4b75c7e833e09c94a82e685a` | `97b05fa6a4a38dfdcea397afda0fc0a25e9ea2425ba3722498b884dbd57bb90f` (180,492,571) |
 | `enforce_f5` | `b37e7bca7e20b5d6e855c88f779963e8` | `2d67e0de46ec058dbd374d3579ed8e438bec9a575ce9c2e18c1ff2b235a486eb` | `f34448be0751b620d737d93fba2fe6a61f4236b4751a48156ee013e941ab7251` (182,259,175) |
 | `enforcent_f5` | `e1d82ede93fc7921c50854f372130162` | `c89d06a8ef80d59e788a984af2b2f8443ac2aa27e5315a6c4a33b4d69f79be35` | `2d8b68600af69ec5d74a100c88bf132436d3f09034f931c9516f00828bf91714` (181,451,790) |
+| `plain_f6` | `95629176c1187ac8cb54f1d29691905d` | `b24ee4db6101d2b4b3c639c6b5d18a1653fd981424e71c3ab38659acd40e1574` | `958302465d85d3c90f3828d43d00e7290362957ea972e732371a968e6b740f64` (171,826,782) |
+| `full_f6` | `a802b4f7d7a8fac562ca20485112bfd4` | `854fdf3a43ae8c4fc95295e9892ad7dd740f56db1210ec227035f1cbe6d92f0d` | `6151713afa58e62b44376468b70bbb62656e96c50ea3129d2c815561e6dcedb8` (180,489,813) |
+| `enforce_f6` | `79d90b9cc71dbf1b3320ed5c04366044` | `a0279f9616288d814e2ea280ea92a1e09eb5387c8db20787fdd5aa9110a08bd2` | `5a93a4c4bbd7193dc2b4f253ee4ce105691da9b2b3709e65cdcd77bbee3e6d7a` (182,274,246) |
+| `enforcent_f6` | `41f44c3980d3e1206656bb14a3d156ac` | `635395c4257a187994d1a1f799f5b621c184546b321e09ec9100b0a268fd50a8` | `462a0902848dce41052effee403fd002e04d39df59dc640db06e2ec7534e102c` (181,463,520) |
+| `enforcelt_f6` | `3796794f45dc817b1be505a52e2a56e9` | `25c215d4d3548f34db3bffe900c711eb54a53eee8a0f963d688709aaa3dc8480` | `6a4af2682be0310464a99f2129a8544d7103c39c955026af91f50c2ac49e7c56` (181,300,045) |
 
-All twelve builds share the same `vcu118_vortex.ltx`, MD5
+All seventeen builds share the same `vcu118_vortex.ltx`, MD5
 `f92b6645262a80a21b10c66a29c06008`. The `full` and `enforce` bitstreams
 are the ones in `board_run.md` §§5, 9, 10 and the "before the fix" runs of
 §11. The `full_f4` and `enforce_f4` bitstreams are the ones the board runs
@@ -112,4 +122,29 @@ the same 31 DRC violations:
 The `full_f5` and `enforce_f5` bitstreams are the ones in `../board/f5_*`.
 `enforcent_f5` was not run on the board. The `_f5` checkpoints are in
 `build_<b>_f5/hw/syn/xilinx/vcu118/project_1/project_1.runs/impl_1/` of
+the `setup-fix` worktree on the licensed machine.
+
+## Launch-wide taint (`rtl-freeze-2026-12-10`)
+
+The five `_f6` builds are of `rtl-freeze-2026-12-10` (`cd31f8696`), built
+at that commit. The tag adds launch-wide taint behind
+`VX_CFG_CHECKER_LAUNCH_TAINT`, off by default; `enforcelt_f6` is enforce
+with it on. With the option off, `plain_f6`, `full_f6`, `enforce_f6` and
+`enforcent_f6` have the same configuration data as their `_f5` builds:
+their bitstreams differ from `_f5` only in the 5–6 header bytes holding
+the build date, and their timing and utilization reports give the same
+figures. All meet timing at 100 MHz, are fully routed and have the same
+31 DRC violations:
+
+| Build | WNS | WHS | Routed nets |
+|---|---|---|---|
+| `plain_f6` | +0.404 ns | +0.009 ns | 269,690, 0 errors |
+| `full_f6` | +0.382 ns | +0.009 ns | 285,302, 0 errors |
+| `enforce_f6` | +0.570 ns | +0.010 ns | 286,271, 0 errors |
+| `enforcent_f6` | +0.364 ns | +0.010 ns | 284,551, 0 errors |
+| `enforcelt_f6` | +0.424 ns | +0.009 ns | 286,218, 0 errors |
+
+The `enforce_f6` and `enforcelt_f6` bitstreams are the ones in
+`../board/f6_*`. The `_f6` checkpoints are in
+`build_<b>_f6/hw/syn/xilinx/vcu118/project_1/project_1.runs/impl_1/` of
 the `setup-fix` worktree on the licensed machine.
