@@ -441,9 +441,12 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
         bool     args_staged = !args_blob.empty();
         Module*  args_mod    = (kernel && kernel->module()->slotted())
                              ? kernel->module() : nullptr;
+        // Before the launch nothing has cached the slot; after a launch that
+        // keeps its caches, a stale copy may outlive it.
+        bool args_cached = false;
         auto args_release = [&]() {
-            if (args_mod) args_mod->args_release(args_addr);
-            else          device_->args_slot_release(args_addr, args_pooled);
+            if (args_mod) args_mod->args_release(args_addr, args_cached);
+            else          device_->args_slot_release(args_addr, args_pooled, args_cached);
         };
         if (args_staged) {
             auto r = args_mod ? args_mod->args_acquire(args_blob.size(), &args_addr)
@@ -520,6 +523,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
 
         // Launch retired — the kernel has consumed its args. Return the
         // scratch slot to the pool for the next launch.
+        args_cached = !flush_caches;
         if (args_staged)
             args_release();
         if (kernel) kernel->release();

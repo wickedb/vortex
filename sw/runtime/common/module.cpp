@@ -304,10 +304,13 @@ vx_result_t Module::args_acquire(uint64_t size, uint64_t* addr) {
     if (!addr) return VX_ERR_INVALID_VALUE;
     if (size > SLOT) return VX_ERR_NOT_SUPPORTED;
     std::lock_guard<std::mutex> g(args_mu_);
-    if (!args_free_.empty()) {
-        *addr = args_free_.back();
-        args_free_.pop_back();
-        return VX_SUCCESS;
+    const uint64_t now = device_->flush_count();
+    for (size_t i = args_free_.size(); i-- > 0;) {
+        if (args_free_[i].ready_at <= now) {
+            *addr = args_free_[i].addr;
+            args_free_.erase(args_free_.begin() + i);
+            return VX_SUCCESS;
+        }
     }
     if (args_next_ + SLOT > G) return VX_ERR_OUT_OF_DEVICE_MEMORY;
     *addr = args_base_ + args_next_;
@@ -315,9 +318,9 @@ vx_result_t Module::args_acquire(uint64_t size, uint64_t* addr) {
     return VX_SUCCESS;
 }
 
-void Module::args_release(uint64_t addr) {
+void Module::args_release(uint64_t addr, bool cached) {
     std::lock_guard<std::mutex> g(args_mu_);
-    args_free_.push_back(addr);
+    args_free_.push_back({addr, cached ? device_->flush_count() + 1 : 0});
 }
 
 vx_result_t Module::get_kernel(const char* name, Kernel** out) {

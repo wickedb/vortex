@@ -346,7 +346,12 @@ public:
     // free-list naturally settles at the count of concurrent launches.
     vx_result_t args_slot_acquire(uint64_t size, uint64_t* out_addr,
                                   bool* out_pooled);
-    void        args_slot_release(uint64_t addr, bool pooled);
+    // `cached`: the launch that used the slot kept its caches, so a stale
+    // copy may outlive it; the slot is reused only after the next flush.
+    void        args_slot_release(uint64_t addr, bool pooled, bool cached = false);
+    // Cache flushes this device has submitted; a slot released at count n
+    // with stale copies is clean once the count passes n.
+    uint64_t    flush_count() const { return flushes_.load(); }
 
     // ----- Device-memory allocation (common-core allocator) -----
     // The CP is the sole DMA engine, so a device buffer is pure host-side
@@ -550,7 +555,9 @@ private:
     // ARGS_SLOT_SIZE covers typical kernel arg blocks. Drained in ~Device.
     static constexpr uint64_t      ARGS_SLOT_SIZE = 4096;
     std::mutex                     args_pool_mu_;
-    std::vector<uint64_t>          args_pool_free_;
+    struct FreeSlot { uint64_t addr, ready_at; };   // usable once flush_count() >= ready_at
+    std::vector<FreeSlot>          args_pool_free_;
+    std::atomic<uint64_t>          flushes_{0};
 };
 
 // ============================================================================
@@ -636,7 +643,7 @@ public:
     bool        slotted()     const { return slotted_; }
     uint32_t    owner_queue() const { return owner_queue_; }
     vx_result_t args_acquire(uint64_t size, uint64_t* addr);
-    void        args_release(uint64_t addr);
+    void        args_release(uint64_t addr, bool cached = false);
 
     Device*  device()      { return device_; }
     Buffer*  image()       { return image_; }
@@ -677,7 +684,8 @@ private:
     uint64_t                             args_base_   = 0;
     uint64_t                             args_next_   = 0;       // bump offset
     std::mutex                           args_mu_;
-    std::vector<uint64_t>                args_free_;
+    struct FreeSlot { uint64_t addr, ready_at; };
+    std::vector<FreeSlot>                args_free_;
     std::mutex                           kcache_mu_;
     std::map<std::string, Kernel*>       kernel_cache_;   // weak refs (no retain)
 };

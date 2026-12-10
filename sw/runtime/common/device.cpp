@@ -162,8 +162,8 @@ Device::~Device() {
     // Drain the kernel-args scratch pool.
     {
         std::lock_guard<std::mutex> g(args_pool_mu_);
-        for (uint64_t addr : args_pool_free_)
-            this->mem_free(addr);
+        for (const auto& f : args_pool_free_)
+            this->mem_free(f.addr);
         args_pool_free_.clear();
     }
     // Park the CP before releasing the buffers it masters into. Ordering is
@@ -199,23 +199,28 @@ vx_result_t Device::args_slot_acquire(uint64_t size, uint64_t* out_addr,
     *out_pooled = true;
     {
         std::lock_guard<std::mutex> g(args_pool_mu_);
-        if (!args_pool_free_.empty()) {
-            *out_addr = args_pool_free_.back();
-            args_pool_free_.pop_back();
-            return VX_SUCCESS;
+        const uint64_t now = flush_count();
+        for (size_t i = args_pool_free_.size(); i-- > 0;) {
+            if (args_pool_free_[i].ready_at <= now) {
+                *out_addr = args_pool_free_[i].addr;
+                args_pool_free_.erase(args_pool_free_.begin() + i);
+                return VX_SUCCESS;
+            }
         }
     }
     // Pool empty — allocate a fresh pooled slot (recycled on release).
     return this->mem_alloc(ARGS_SLOT_SIZE, /*VX_MEM_READ*/ 0x1, out_addr);
 }
 
-void Device::args_slot_release(uint64_t addr, bool pooled) {
+void Device::args_slot_release(uint64_t addr, bool pooled, bool cached) {
     if (!pooled) {
-        this->mem_free(addr);
+        // Freed memory can come back as a buffer the host writes below the
+        // caches; while a stale copy may remain, leak it instead.
+        if (!cached) this->mem_free(addr);
         return;
     }
     std::lock_guard<std::mutex> g(args_pool_mu_);
-    args_pool_free_.push_back(addr);
+    args_pool_free_.push_back({addr, cached ? flush_count() + 1 : 0});
 }
 
 vx_result_t Device::open(uint32_t index, Device** out) {
@@ -1067,6 +1072,7 @@ vx_result_t Device::cp_submit_cache_flush() {
     auto r = cp_submit_cl_(cl);
     if (r == VX_SUCCESS) {
         cpq_().setup_since_flush = false;
+        ++flushes_;
     }
     return r;
 }
