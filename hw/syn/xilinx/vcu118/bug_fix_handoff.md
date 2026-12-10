@@ -12,6 +12,8 @@ It says what has to be redone once the RTL is reopened, in what order, and
 which files to update. Read `SYNTH_HANDOFF.md` for the flow itself; nothing
 in it changes except the revision and the list of builds.
 
+**Superseded for builds by `launch_taint_handoff.md` (`rtl-freeze-2026-12-10`).**
+
 ## Status: tagged `rtl-freeze-2026-12-08`; start the rebuilds
 
 The fix is built on vortex branch `setup-fix` (from `sec-mem-checker` @
