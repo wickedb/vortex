@@ -1,8 +1,9 @@
 # VCU118: timing analysis of the memory checker (preliminary)
 
-RTL: `rtl-freeze-2026-12-08`, the setup-path fix. Builds of 8 Dec 2026.
-The results from the earlier tag, `rtl-freeze-2026-12-04`, are kept as
-"before the fix" rows.
+RTL: `rtl-freeze-2026-12-09`, the IO-aperture fix and the counter scrub.
+Builds of 9–10 Dec 2026. The results of the previous tag,
+`rtl-freeze-2026-12-08`, are kept as "8 Dec" rows; the 8 Dec document
+also kept the `rtl-freeze-2026-12-04` numbers, which are in its git history.
 
 Does the memory checker change the critical path? This is a preliminary
 answer from four VCU118 implementation runs. They have the same RTL, tools,
@@ -14,27 +15,25 @@ configuration. Area is not covered here; see `area_analysis.md`.
 - **The critical path is the same in all four builds.** It is in the board
   harness, not in Vortex: the CODE block-RAM controller's address register
   driving the 2 MB CODE memory. The path has 0 logic levels and about 99%
-  wire delay.
-- **No checker logic is on any timing-critical path.** The worst path into
-  or out of any checker cell has at least +2.32 ns of slack at 100 MHz, and
-  of any cache-label cell at least +2.70 ns: about 4× the design's WNS.
-  The registers the fix adds (the per-issuer outcome registers and the
-  installer's issuer field) have at least +2.89 ns.
-- **The 2 MHz spread (106.7 → 104.6 MHz) is placement on that harness
+  wire delay. This is unchanged from the 8 Dec builds.
+- **No checker logic is on any timing-critical path.** The worst path
+  through any checker or cache-label logic has at least +2.05 ns of slack at
+  100 MHz, four to six times the design's WNS. The registers of the 8 Dec fix
+  (per-issuer outcome registers, installer's issuer field) have at least
+  +4.36 ns.
+- **The 2 MHz spread (103.8 → 106.0 MHz) is placement on that harness
   path.** The path's RTL is the same in every build, and the spread is not
-  in configuration order: enforce without taint (106.4 MHz) is closer to
-  plain than full (105.8 MHz) is.
-- **Vortex's own worst path moves between builds, and is never checker
-  logic.** In enforce and enforcent it is a 1- or 5-level stream-buffer
-  path in the L3 or L2 bypass, with 0.84–0.86 ns of slack; in full and
-  plain it has 1.6–2.1 ns. Before the fix the full build had the outlier
-  and enforce did not. The outlier moves with placement, not with the
+  in configuration order: this time enforce, the largest checker build, has
+  the most slack, and plain is second.
+- **Vortex's own worst path has +1.21 to +1.60 ns in every build, and is
+  never checker logic.** The 0.84–0.86 ns outliers of the 8 Dec enforce and
+  enforcent builds are gone, which again points to placement, not to the
   checker.
 
 Suggested wording: *"On the VCU118, adding the memory checker does not change
 the design's critical path. The worst path is the same harness path, with
 the same logic depth, in builds with and without the checker. No checker
-logic is near the critical path (at least 2.3 ns of slack at 100 MHz), and
+logic is near the critical path (at least 2 ns of slack at 100 MHz), and
 the up to 2 MHz difference in estimated Fmax comes from wire delay on a
 path whose RTL is the same in all builds."*
 
@@ -45,8 +44,7 @@ particular about Fmax.
 
 All four builds share the following:
 
-- RTL `rtl-freeze-2026-12-08` (branch `setup-fix`; the build commits differ
-  from the tag only in documentation).
+- RTL `rtl-freeze-2026-12-09` (`8dd1b53bd`, branch `setup-fix`).
 - Vivado 2023.1 and part `xcvu9p-flga2104-2L-e`.
 - Default synthesis and implementation directives.
 - A 100 MHz kernel clock (10 ns period).
@@ -63,10 +61,12 @@ All four builds share the following:
 
 Each build was implemented once. The enforce build has every RTL change of
 the full build plus more, and enforcent has all of enforce's except taint,
-so they are further implementation samples of the checker's effect. The
-builds before the fix were plain, full and enforce at
-`rtl-freeze-2026-12-04` (plus an enforce-without-taint build, notaint, that
-was used only for area).
+so they are further implementation samples of the checker's effect.
+
+Relative to the 8 Dec builds, the RTL adds two changes: a tainted core may
+not write the IO aperture (`VX_mem_checker.sv`), and the scrub clears
+MCYCLE/MINSTRET (`VX_scheduler.sv`). Both are small (see `area_analysis.md`
+§9).
 
 ## 3. Whole-design timing
 
@@ -74,15 +74,16 @@ From `timing.rpt` of each build, all clocks:
 
 | | plain | full | enforce | enforcent |
 |---|---|---|---|---|
-| WNS / TNS | +0.629 / 0 ns | +0.546 / 0 ns | +0.444 / 0 ns | +0.605 / 0 ns |
-| WHS (hold) | +0.009 ns | +0.009 ns | +0.009 ns | +0.009 ns |
-| Fmax ≈ 1000 / (10 − WNS) | 106.7 MHz | 105.8 MHz | 104.6 MHz | 106.4 MHz |
+| WNS / TNS | +0.404 / 0 ns | +0.382 / 0 ns | +0.570 / 0 ns | +0.364 / 0 ns |
+| WHS (hold) | +0.009 ns | +0.009 ns | +0.010 ns | +0.010 ns |
+| Fmax ≈ 1000 / (10 − WNS) | 104.2 MHz | 104.0 MHz | 106.0 MHz | 103.8 MHz |
 | Critical path | `code_ctrl` → `code_mem` | `code_ctrl` → `code_mem` | `code_ctrl` → `code_mem` | `code_ctrl` → `code_mem` |
 | Logic levels | 0 | 0 | 0 | 0 |
-| Data path (wire) | 8.687 ns (8.606) | 8.754 ns (8.676) | 9.273 ns (9.192) | 8.384 ns (8.308) |
+| Data path (wire) | 9.411 ns (9.332) | 9.394 ns (9.314) | 9.233 ns (9.154) | 9.155 ns (9.076) |
 
-Before the fix: WNS +0.656 (plain), +0.569 (full), +0.559 ns (enforce),
-the same critical path, data path 9.135, 9.283 and 9.207 ns.
+8 Dec: WNS +0.629 (plain), +0.546 (full), +0.444 (enforce), +0.605 ns
+(enforcent), the same critical path, data path 8.687, 8.754, 9.273 and
+8.384 ns.
 
 The critical path in detail:
 
@@ -96,15 +97,17 @@ the same in kind: one AXI BRAM controller register fans out to the address
 pins of every CODE RAM primitive. Logic delay is under 0.1 ns. The path is
 in the harness, and the Vortex configuration does not change its RTL.
 
-The data-path delays differ by up to 0.89 ns between builds; WNS also
-includes the clock skew to the particular RAM primitive, so the two do not
-track exactly. The WNS spread (0.185 ns) is not in configuration order:
+WNS also includes the clock skew to the particular RAM primitive, so it
+does not track the data-path delay exactly (enforcent has the shortest data
+path and the least slack). The WNS spread (0.206 ns) is not in
+configuration order, and the order differs from the 8 Dec builds:
 
-- enforcent, which has all of enforce's logic but taint, has more slack
-  than full;
-- the order of full and enforce relative to plain is the same as before
-  the fix, but the gaps are different (0.087 and 0.097 ns before, 0.083
-  and 0.185 ns now).
+- 8 Dec: plain > enforcent > full > enforce;
+- now: enforce > plain > full > enforcent.
+
+Every build lost 0.16–0.24 ns on this path relative to 8 Dec except
+enforce, which gained 0.13 ns, with the same harness RTL and a small change to the
+checker.
 
 ## 4. Inside Vortex
 
@@ -122,89 +125,104 @@ This covers:
 - the checker instance `chk_inst` (VX_mem_checker, its DCR, store and fault
   units);
 - taint and tenant signals in the cores, KMU and LSU, and the scrub logic;
-- the cache line-label store (`label_store`) and the label registers.
+- the cache line-label store (`label_store`), the label registers, and the
+  cache banks' stack check (`chk_stack_allow`).
 
 Separately, the worst setup path into and out of every sequential cell
 under `*chk_inst*` and every `*label*` cell was reported, and, in full and
-enforce, into and out of the registers the fix adds (`seq_r`,
-`refused_r`, `ins_iss`) and the pending FIFO, which the fix widens by the
-issuer field.
+enforce, into and out of the registers of the 8 Dec fix (`seq_r`,
+`refused_r`, `ins_iss`) and the pending FIFO.
 
 ### Results
 
 | | plain | full | enforce | enforcent |
 |---|---|---|---|---|
-| Worst Vortex path, slack | +2.091 ns | +1.594 ns | +0.838 ns | +0.864 ns |
-| ≈ Fmax of Vortex alone | 126.4 MHz | 119.0 MHz | 109.1 MHz | 109.5 MHz |
-| Worst path | L2 bank MSHR `dequeue_id_r` → L2 bank `reg_s0` | L2 bank `core_rsp_queue` `valid_in_r` → its `data_out_r` | L3 bypass `core_bus_nc_switch` response arbiter `valid_in_r` → its `data_out_r` | socket 0 `sc_state` → L2 bypass `mem_bus_out_arb` `data_out_r` |
-| Its logic levels, wire | 2, 7.17 ns | 1, 7.43 ns | 1, 8.47 ns | 5, 7.89 ns |
-| Median slack of the 1,000 | 2.94 ns | 2.35 ns | 2.60 ns | 1.97 ns |
-| Checker/label paths among the 1,000 | 0 | 63 ¹ | **0** | 1 ² |
-| Worst slack into or out of `chk_inst` | — | +2.323 ns | +3.113 ns | +2.475 ns |
-| Worst slack into or out of label cells | +5.101 ns ³ | +2.700 ns | +2.951 ns | +3.219 ns |
-| Worst slack into or out of the fix's registers ⁴ | — | +2.89 ns | +5.74 ns | not run |
+| Worst Vortex path, slack | +1.358 ns | +1.599 ns | +1.207 ns | +1.393 ns |
+| ≈ Fmax of Vortex alone | 115.7 MHz | 119.0 MHz | 113.7 MHz | 116.2 MHz |
+| Worst path | L2 bank 2 `mem_req_queue` `raddr_r` → its `data_out_r` | L3 bank 0 `reg_dat` → L3 `data_store` BRAM address | L2 bypass `core_bus_nc_switch` response arbiter `valid_in_r` → L2 bank 2 `core_rsp_queue` `data_out_r` (CE) | L2 bank 0 `core_rsp_queue` `valid_in_r` → its `data_out_r` |
+| Its logic levels, wire | 2, 8.23 ns | 1, 7.94 ns | 5, 7.76 ns | 1, 8.25 ns |
+| Median slack of the 1,000 | 2.51 ns | 2.72 ns | 2.05 ns | 2.27 ns |
+| Checker/label paths among the 1,000 | 2 ¹ | 248 ² | 5 ³ | 180 ⁴ |
+| Their slack | +2.627 to +2.668 ns | +2.243 to +2.902 ns | +2.186 to +2.281 ns | +2.053 to +2.475 ns |
+| Worst slack into or out of `chk_inst` | — | +2.243 ns | +2.662 ns | +3.037 ns |
+| Worst slack into or out of label cells | +3.286 ns ⁵ | +3.332 ns | +2.654 ns | +2.053 ns |
+| Worst slack into or out of the 8 Dec fix's registers ⁶ | — | +4.36 ns | +4.67 ns | not run |
 
-¹ All 63 run from the checker's pending-FIFO state (`pending_size`) to
-the check stage's `s1_data`: the stall while a claim is pending, which
-existed before the fix. Their slack is +2.323 to +2.549 ns. They enter
-the list because the full build's 1,000th path now has +2.549 ns of
-slack; before the fix the list was tighter and the checker's worst path
-(+2.255 ns) fell outside it.
+¹ From the L2 bank 3 `fbuf_label_r`, which the plain build keeps as
+constants (note 5), to stream-buffer `valid_in_r` replicas.
 
-² The L1 memory arbiter's `scrubbed_r` in socket 1, +1.988 ns.
+² 229 run from the checker's pending-FIFO state (`pending_size`) to the
+check stage's `s1_data`: the stall while a claim is pending (+2.243 ns at
+worst; +2.323 ns on 8 Dec, when 63 of them made the list). 11 run from
+the DCR request issuer into the checker's `epoch_r`; 8 are in the L2 cache.
 
-³ The plain build keeps a few label registers (`fbuf_label_r`) that hold
+³ All 5 go through the stack check (`chk_stack_allow`) of the L2 bank 2
+MSHR store into a stream buffer.
+
+⁴ All 180 start at one register, L2 bank 1's `fbuf_label_r[0]`, and fan
+out into the same bank's `core_rsp_queue` output word.
+
+⁵ The plain build keeps a few label registers (`fbuf_label_r`) that hold
 constant values without the checker.
 
-⁴ `seq_r`, `refused_r` and `ins_iss`. The pending FIFO's worst is +2.323
-ns in full and +3.925 ns in enforce: the stall path of note 1.
+⁶ `seq_r`, `refused_r` and `ins_iss`: worst into `refused_r` in full
+(+4.361 ns) and into `seq_r` in enforce (+4.669 ns). The pending FIFO's
+worst is +2.243 ns in full and +3.103 ns in enforce: the stall path of
+note 2.
 
-Before the fix:
+8 Dec:
 
-| | plain | full | enforce |
-|---|---|---|---|
-| Worst Vortex path, slack | +1.845 ns | +0.736 ns | +1.450 ns |
-| Worst path | L3 bank `reg_cmt` → L3 `data_store` BRAM | L3 `mem_rsp_xbar` `valid_in_r` → L3 bank `fbuf_data_r` | L3 bank `reg_cmt` → L3 `data_store` BRAM |
-| Median slack of the 1,000 | 2.68 ns | 1.93 ns | 2.29 ns |
-| Checker/label paths among the 1,000 | 6 | 0 | 0 |
-| Worst slack into or out of `chk_inst` | — | +2.255 ns | +3.198 ns |
-| Worst slack into or out of label cells | +5.104 ns | +4.284 ns | +2.961 ns |
+| | plain | full | enforce | enforcent |
+|---|---|---|---|---|
+| Worst Vortex path, slack | +2.091 ns | +1.594 ns | +0.838 ns | +0.864 ns |
+| Worst path | L2 bank MSHR `dequeue_id_r` → L2 bank `reg_s0` | L2 bank `core_rsp_queue` `valid_in_r` → its `data_out_r` | L3 bypass `core_bus_nc_switch` response arbiter `valid_in_r` → its `data_out_r` | socket 0 `sc_state` → L2 bypass `mem_bus_out_arb` `data_out_r` |
+| Median slack of the 1,000 | 2.94 ns | 2.35 ns | 2.60 ns | 1.97 ns |
+| Checker/label paths among the 1,000 | 0 | 63 | 0 | 1 |
+| Worst slack into or out of `chk_inst` | — | +2.323 ns | +3.113 ns | +2.475 ns |
+| Worst slack into or out of label cells | +5.101 ns | +2.700 ns | +2.951 ns | +3.219 ns |
+| Worst slack into or out of the fix's registers | — | +2.89 ns | +5.74 ns | not run |
 
 Observations:
 
 1. **The checker is not near the critical path in any checker build.**
-   The worst path into or out of any checker or label cell has at least
-   +2.323 ns of slack (full), about 4× the whole-design WNS and 0.7 ns or
-   more beyond the worst Vortex path of every build. On its own, the
-   checker logic would meet timing at roughly 130 MHz.
-2. **The fix adds nothing near the critical path.** Its registers' worst
-   slack is +2.89 ns (full, into `refused_r`) and +5.74 ns (enforce). The
-   checker's worst path in full is the pending-FIFO stall, which predates
-   the fix and had +2.255 ns before it.
-3. **The worst Vortex path is a placement outlier that moves between
-   builds.** In enforce (+0.838 ns) it is a stream buffer's `valid_in_r`
-   driving its own output register across a wide word, 1 LUT level and 98%
-   wire: the same kind of high-fanout path as the full build's outlier
-   before the fix (+0.736 ns, the L3 memory-response crossbar). In
-   enforcent (+0.864 ns) it is a socket's state machine into the L2
-   bypass arbiter, 5 levels. None of these touches checker logic, and the
-   build that had the outlier before the fix (full) now has +1.594 ns.
-4. Vortex's worst path has more slack than the harness path in every build.
+   The worst path through any checker or label logic has at least +2.053
+   ns of slack (enforcent, the L2 fill-buffer label), four to six times the
+   whole-design WNS and at least 0.6 ns more than the worst Vortex path
+   of the same build. On its own, the checker logic would meet timing at roughly
+   125 MHz.
+2. **The new fixes add nothing near the critical path.** The IO-aperture
+   refusal lives in the checker (`chk_inst`, at least +2.66 ns in
+   enforce) and the scrub in the scheduler (no scrub-named path among any
+   build's 1,000). The 8 Dec fix's registers have +4.36 ns or more, up
+   from +2.89 ns.
+3. **The number of checker paths in the list tracks the list, not the
+   checker.** Full and enforcent have 248 and 180 such paths because their
+   1,000th path has +2.90 and +2.48 ns of slack; each group comes from a
+   single source register (notes 2 and 4) and is no worse than on 8 Dec
+   (full: +2.243 now, +2.323 then).
+4. **The worst Vortex path moves between builds and runs.** It is a
+   stream-buffer or queue path in the L2 or L3 in every build, 1–5 levels
+   and over 90% wire. The 8 Dec outliers in enforce and enforcent (+0.84
+   and +0.86 ns) are gone in the same configurations (+1.21 and +1.39 ns).
+5. Vortex's worst path has more slack than the harness path in every build.
    The Vortex number is the margin left before the core would limit the
    clock; it does not set the achieved clock.
 
 ## 5. Where the 2 MHz comes from
 
-106.7 → 104.6 MHz (plain → enforce) is a WNS difference of 0.185 ns on the
-harness path in section 3. That path:
+103.8 → 106.0 MHz (enforcent → enforce) is a WNS difference of 0.206 ns on
+the harness path in section 3. That path:
 
 - is the same RTL in every build;
 - has no logic, so its delay is placement and routing of one register's
   fanout across the CODE block RAMs;
-- varies by more than 0.185 ns between builds (8.38–9.27 ns of data path).
+- varies by more than 0.206 ns between builds (9.16–9.41 ns of data path
+  now, 8.38–9.27 ns on 8 Dec).
 
 So the spread is fully explained by placement variation on a path that
-does not involve Vortex.
+does not involve Vortex. Across the two rounds, enforce went from the
+least slack (8 Dec) to the most (now) after an RTL change of about 20 LUTs
+per checker.
 
 The checker could still affect this path indirectly. The checker designs
 are larger, which changes the placer's starting point, and that moves the
@@ -220,10 +238,13 @@ the tool's estimate, not a measurement:
 
 | | plain | enforce |
 |---|---|---|
-| Total on-chip | 5.646 W | 5.406 W |
-| Dynamic / device static | 3.117 / 2.529 W | 2.880 / 2.525 W |
-| Vortex IP (`vortex`) | 2.071 W | 1.848 W |
+| Total on-chip | 5.610 W | 5.385 W |
+| Dynamic / device static | 3.082 / 2.528 W | 2.860 / 2.525 W |
+| Vortex IP (`vortex`) | 2.071 W | 1.861 W |
 | Confidence level | Medium | Medium |
+
+8 Dec: 5.646 W (plain) and 5.406 W (enforce) total; Vortex 2.071 and
+1.848 W.
 
 The estimate puts enforce *below* plain, which cannot be the checker's
 real cost: vectorless analysis propagates default toggle rates through the
@@ -298,5 +319,5 @@ the patterns `*chk_inst*seq_r_reg*`, `*chk_inst*refused_r_reg*`,
 `*chk_inst*ins_iss_reg*` and `*chk_inst*pend*`. The power estimate is
 `report_power` on the routed checkpoint, with no activity file.
 
-The CSVs and the worst-slack outputs of every build, before and after the
-fix, are on branch `vcu118-kit` under `hw/syn/xilinx/vcu118/results/timing/`.
+The CSVs and the worst-slack outputs of every build, of this round
+(`*_f5`) and the earlier ones, are on branch `vcu118-kit` under `hw/syn/xilinx/vcu118/results/timing/`.
