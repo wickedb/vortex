@@ -565,6 +565,9 @@ private:
     struct FreeSlot { uint64_t addr, ready_at; };   // usable once flush_count() >= ready_at
     std::vector<FreeSlot>          args_pool_free_;
     std::atomic<uint64_t>          flushes_{0};
+public:
+    // A launch kept its caches since this device's last explicit flush.
+    std::atomic<bool>              kept_caches_{false};
 };
 
 // ============================================================================

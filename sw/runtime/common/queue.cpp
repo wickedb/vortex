@@ -513,6 +513,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
             #undef WR
 
             *s = now_ns();
+            if (!flush_caches) device_->kept_caches_ = true;
             // cp_submit_launch posts CMD_LAUNCH and polls Q_SEQNUM until
             // the engine retires (the engine retires only after Vortex
             // signals done, so Q_SEQNUM advance means the kernel

@@ -882,7 +882,10 @@ bool Device::note_setup_write_(uint32_t addr, uint32_t value) {
         // A label filled under the old terms outlives this commit until a
         // flush. It grants more than the new header only if it names a
         // co-owner the new one drops, or a grant that is still live and that
-        // the new terms do not contain; renewals and widenings need no flush.
+        // the new terms do not contain. After a renewal, a widening or a
+        // re-grant the old label grants less; it can outlive the commit only
+        // if a launch kept its caches, and then it would deny the new grant
+        // (or expire under it at the next epoch advance), so flush then too.
         const auto& n = q.stg;
         bool narrows = false, covered = false;
         for (auto& o : q.owned) {
@@ -896,6 +899,7 @@ bool Device::note_setup_write_(uint32_t addr, uint32_t value) {
             if ((p.joint & ~n.joint) != 0 || (live && !contained)) narrows = true;
             if (lo >= o.base && hi <= o.base + o.size) {
                 covered = true;
+                if (std::memcmp(&o.terms, &n, sizeof n) != 0 && kept_caches_) narrows = true;
                 o.terms = n;
             }
         }
@@ -1095,6 +1099,7 @@ vx_result_t Device::cp_submit_cache_flush() {
     auto r = cp_submit_cl_(cl);
     if (r == VX_SUCCESS) {
         cpq_().setup_since_flush = false;
+        kept_caches_ = false;
         ++flushes_;
     }
     return r;
