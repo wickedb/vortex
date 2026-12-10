@@ -1,0 +1,100 @@
+Theorems (unwinding conditions, exhaustive over the finite domain)
+  R3/R1 strict: H never releases           HOLDS  (8,531,748 step pairs, 3s)
+  R3 gradual release: H may leave          HOLDS  (8,531,748 step pairs, 3s)
+
+Mutants (each rule removed or weakened; a counterexample is expected)
+  taint_off                COUNTEREXAMPLE   no taint: confined reads raise nothing, no covering check
+    step: kernel load
+      core: (1, 0, 0, 0, 0, 0, 0)
+      granule: ('O={H} P=R grant->M:R confined', 0, 1)
+      after: {'core': ('{}', '{}', 0, 1), 'mem': (0, 1)}
+
+  cover_off                COUNTEREXAMPLE   taint raised but writes not checked for cover
+    step: kernel store
+      core: (1, 1, 1, 0, 1, 0, 0)
+      granule: ('unclaimed', 0, 0)
+      after: {'core': ('{H}', '{H}', 0, 1), 'mem': (0, 1)}
+
+  cover_skips_unclaimed    COUNTEREXAMPLE   unclaimed memory (default perms) exempt from cover
+    step: kernel store
+      core: (1, 1, 1, 0, 1, 0, 0)
+      granule: ('unclaimed', 0, 0)
+      after: {'core': ('{H}', '{H}', 0, 1), 'mem': (0, 1)}
+
+  s6_off                   COUNTEREXAMPLE   downloads ignore the contributor mask (no S6)
+    step: download (S6)
+      issuer: M
+      granule: ('O={H} P=R grant->M:R confined', 0, 1)
+
+  copy_no_taint            COUNTEREXAMPLE   device copy carries no per-command taint
+    step: device copy
+      issuer: M
+      src: ('O={H} P=R grant->M:R confined', 0, 1)
+      dst: ('unclaimed', 0, 0)
+
+  no_scrub                 COUNTEREXAMPLE   tenant change clears the taint but not the core
+    step: launch
+      tenant: M
+      core: (0, 0, 0, 0, 0, 0, 1)
+
+  clear_taint_same_tenant  COUNTEREXAMPLE   taint cleared at every kernel change, no scrub (the proof of concept)
+    step: launch
+      tenant: M
+      core: (1, 1, 1, 0, 0, 0, 1)
+
+  stack_shared             COUNTEREXAMPLE   a stack slice readable by another core
+    step: kernel pop of another core's stack slice
+      reader: (1, 0, 0, 0, 0, 0, 0)
+      owner: (1, 1, 1, 0, 0, 0, 1)
+
+  per_core_taint           COUNTEREXAMPLE   taint per core, with a channel between cores of a launch (xcore)
+    step: signal from another core of the launch
+      sender: ('M', '{H}', '{H}', 0, 1)
+      receiver: ('{}', '{}', 0, 0)
+      after: ('{}', '{}', 0, 1)
+
+  joint_grant              COUNTEREXAMPLE   a grant allowed on a jointly owned granule
+    step: kernel load
+      core: (1, 0, 0, 0, 0, 0, 0)
+      granule: ('O={H,X} P=R grant->M:R', 0, 1)
+      after: {'core': ('{}', '{}', 0, 1), 'mem': (0, 1)}
+
+  leave_other              COUNTEREXAMPLE   a tenant may remove another from the owner set
+    step: leave
+      issuer: M
+      leaving: H
+      old: ('O={H,M} P=R', 0, 1)
+
+  t6_off                   COUNTEREXAMPLE   a co-owner may re-commit and change the owner set
+    step: claim
+      issuer: M
+      old: ('O={H,M} P=R', 0, 1)
+      new: O={M} P=R
+
+  s1_off                   COUNTEREXAMPLE   a claim may take over a foreign claimed granule
+    step: claim
+      issuer: M
+      old: ('O={H} P=R', 0, 1)
+      new: O={M} P=R
+
+  revoke_other             COUNTEREXAMPLE   a tenant may advance another owner's epoch (REVOKE_OWNER)
+    step: A3 another tenant moved an owner's epoch
+      owner: H
+      issuer: M
+
+  epoch_nonmono            COUNTEREXAMPLE   epoch writes need not increase
+    step: A3 epoch moved back: revoked grants revalidated
+      owner: H
+      old: 1
+      new: 0
+
+  blind_upload             COUNTEREXAMPLE   a refused claim does not hold H's queue (no claim outcome, or no hold): the squat
+    step: H's upload of its secret (claim not installed, upload not held)
+      before: O={M} P=RW grant->H:W
+      lands_under: O={M} P=RW grant->H:W
+
+  flood_drop               COUNTEREXAMPLE   the installer drops a commit unreported: the flood
+    step: H's upload of its secret (claim not installed, upload not held)
+      before: unclaimed
+      lands_under: unclaimed
+
