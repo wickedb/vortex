@@ -8,7 +8,7 @@ file records the results, what was different from the handoff, and how to get
 
 | | |
 |---|---|
-| Revision | `rtl-freeze-2026-12-08`, the setup-path fix (branch `setup-fix`; the build commits `ee7f23ad8` and `2458ff627` differ from the tag only in documentation). Earlier: `rtl-freeze-2026-12-04` plus the XDC fix `1e18342db` (below) |
+| Revision | `rtl-freeze-2026-12-09` (`8dd1b53bd`, branch `setup-fix`): the IO-aperture fix and the counter scrub. Earlier: `rtl-freeze-2026-12-08`, the setup-path fix, and before it `rtl-freeze-2026-12-04` plus the XDC fix `1e18342db` (below) |
 | Builds | plain, full, enforce, and enforcent (enforce without taint, for area only). The board uses full and enforce |
 | Tool | **Vivado 2023.1** (not 2019.2: the licensed machine has no 2019.2, and its 2020.2 has no xcvu9p device). Same version and settings for every build |
 | Part / board | `xcvu9p-flga2104-2L-e`, board files `xilinx.com:vcu118:part0:2.3` |
@@ -20,37 +20,37 @@ file records the results, what was different from the handoff, and how to get
 
 | | full | enforce | plain |
 |---|---|---|---|
-| WNS / TNS / WHS | +0.546 / 0 / +0.009 ns | +0.444 / 0 / +0.009 ns | +0.629 / 0 / +0.009 ns |
-| Fmax ≈ 1000/(10−WNS) | 105.8 MHz | 104.6 MHz | 106.7 MHz |
-| Routing | 285,455 nets, 0 errors | 286,105 nets, 0 errors | 269,837 nets, 0 errors |
+| WNS / TNS / WHS | +0.382 / 0 / +0.009 ns | +0.570 / 0 / +0.010 ns | +0.404 / 0 / +0.009 ns |
+| Fmax ≈ 1000/(10−WNS) | 104.0 MHz | 106.0 MHz | 104.2 MHz |
+| Routing | 285,302 nets, 0 errors | 286,271 nets, 0 errors | 269,690 nets, 0 errors |
 | DRC | 0 critical or error | 0 critical or error | 0 critical or error |
 
-The enforcent build: WNS +0.605 ns, 284,530 nets, 0 errors. Before the fix:
-full +0.569, enforce +0.559, plain +0.656 ns.
+The enforcent build: WNS +0.364 ns, 284,551 nets, 0 errors. 8 Dec builds:
+full +0.546, enforce +0.444, plain +0.629, enforcent +0.605 ns.
 
 `vortex` subtree, post-route. This is the board's Vortex IP: Vortex, its AXI
 adapter and the harness control block. For Vortex alone, without the
-control block, use `area_analysis.md` section 3 (+6.5% LUTs for full).
+control block, use `area_analysis.md` section 3 (+6.6% LUTs for full).
 
 | | LUTs | LUTRAM | FFs | RAMB36 | RAMB18 | DSP |
 |---|---|---|---|---|---|---|
-| plain | 104,897 | 13,544 | 135,440 | 824 | 106 | 32 |
-| full | 111,889 | 13,958 | 141,497 | 856 | 138 | 32 |
-| Δ full − plain | +6,992 (+6.7%) | +414 (+3.1%) | +6,057 (+4.5%) | +32 (+3.9%) | +32 (+30%) | 0 |
-| before the fix: Δ full − plain | +6,854 (+6.5%) | +412 (+3.0%) | +5,783 (+4.3%) | +32 | +32 | 0 |
+| plain | 104,694 | 13,544 | 135,476 | 824 | 106 | 32 |
+| full | 111,802 | 13,958 | 141,485 | 856 | 138 | 32 |
+| Δ full − plain | +7,108 (+6.8%) | +414 (+3.1%) | +6,009 (+4.4%) | +32 (+3.9%) | +32 (+30%) | 0 |
+| 8 Dec: Δ full − plain | +6,992 (+6.7%) | +414 (+3.1%) | +6,057 (+4.5%) | +32 | +32 | 0 |
 
-Whole chip: full 133,935 LUTs and 1,754 RAMB36 (81%); plain 126,938 LUTs and
+Whole chip: full 133,836 LUTs and 1,754 RAMB36 (81%); plain 126,733 LUTs and
 1,722 RAMB36. Most of the whole-chip block RAM is the board's memory windows.
-The split per component (L2, L3, sockets, checkers), enforce and the fix's
-own cost are in `area_analysis.md`.
+The split per component (L2, L3, sockets, checkers), enforce and the cost
+of each fix are in `area_analysis.md`.
 
-Reports, per tree, in `build_{plain,full,enforce,enforcent}_f4/hw/syn/xilinx/vcu118/`
+Reports, per tree, in `build_{plain,full,enforce,enforcent}_f5/hw/syn/xilinx/vcu118/`
 of the `setup-fix` worktree on the licensed machine, and checked in on
-branch `vcu118-kit` under `results/synth/<build>_f4/`:
-`utilization_synth.rpt`, `utilization_impl.rpt`, `timing.rpt`,
-`route.rpt`, `drc.rpt`, `build.out`. The board bitstreams are the full and
-enforce builds' `vcu118_vortex.bit` + `vcu118_vortex.ltx` (MD5 in
-`board_run.md`).
+branch `vcu118-kit` under `results/synth/<build>_f5/` (the 8 Dec builds
+under `<build>_f4/`): `utilization_synth.rpt`, `utilization_impl.rpt`,
+`timing.rpt`, `route.rpt`, `drc.rpt`, `build.out`. The board bitstreams
+are the full and enforce builds' `vcu118_vortex.bit` + `vcu118_vortex.ltx`
+(MD5 in `board_run.md`).
 
 ### Timing: full vs plain
 
@@ -60,37 +60,41 @@ block RAM, with 0 logic levels and about 99% wire delay:
 
 | | worst path | data delay (wire) | WNS |
 |---|---|---|---|
-| full | `code_ctrl …bram_addr_int_reg[8]` → `code_mem ramloop[178]` ADDR | 8.75 ns (8.68) | +0.546 |
-| enforce | `code_ctrl …bram_addr_int_reg[7]` → `code_mem ramloop[209]` ADDR | 9.27 ns (9.19) | +0.444 |
-| plain | `code_ctrl …bram_addr_int_reg[9]_replica` → `code_mem ramloop[432]` ADDR | 8.69 ns (8.61) | +0.629 |
+| full | `code_ctrl …bram_addr_int_reg[12]` → `code_mem ramloop[286]` ADDR | 9.39 ns (9.31) | +0.382 |
+| enforce | `code_ctrl …bram_addr_int_reg[12]_replica_1` → `code_mem ramloop[235]` ADDR | 9.23 ns (9.15) | +0.570 |
+| plain | `code_ctrl …bram_addr_int_reg[7]_replica` → `code_mem ramloop[34]` ADDR | 9.41 ns (9.33) | +0.404 |
 
-The harness RTL is the same in every build, so the 104.6–106.7 MHz spread
-is placement on that path. These runs were constrained at 100 MHz, and
-Vivado does not improve a path once it meets that target, so slack beyond
-it is not a measure of Fmax.
+The harness RTL is the same in every build, so the 103.8–106.0 MHz spread
+(enforcent to enforce) is placement on that path. Enforce had the least
+slack on 8 Dec and has the most now. These runs were constrained at 100
+MHz, and Vivado does not improve a path once it meets that target, so
+slack beyond it is not a measure of Fmax.
 
 **Inside Vortex**, from the 1,000 worst paths that start and end in `vortex`:
 
-| | worst slack | ≈ Fmax | paths through checker/taint logic | worst slack into/out of the checker |
+| | worst slack | ≈ Fmax | paths through checker/taint logic | worst slack through checker/label logic |
 |---|---|---|---|---|
-| full | +1.594 ns | 119.0 MHz | 63 of 1000 | +2.323 ns |
-| enforce | +0.838 ns | 109.1 MHz | 0 of 1000 | +3.113 ns |
-| plain | +2.091 ns | 126.4 MHz | 0 of 1000 | — |
+| full | +1.599 ns | 119.0 MHz | 248 of 1000 | +2.243 ns |
+| enforce | +1.207 ns | 113.7 MHz | 5 of 1000 | +2.186 ns |
+| enforcent | +1.393 ns | 116.2 MHz | 180 of 1000 | +2.053 ns |
+| plain | +1.358 ns | 115.7 MHz | 2 of 1000 ¹ | — |
+
+¹ Constant label registers that the plain build keeps.
 
 "Through checker/taint logic" means a cell or net on the path whose name
 matches the checker and taint signals: taint, tenant, chk, checker, scrub,
-epoch, label, poison, sec_. The 63 in full are the checker's existing
-stall while a claim is pending (pending FIFO → check stage), with +2.32 to
-+2.55 ns; they fall among the 1,000 only because the full build's Vortex
-paths have more slack than before. The registers the fix adds have at
-least +2.89 ns.
+epoch, label, poison, sec_. Most of full's 248 are the checker's existing
+stall while a claim is pending (pending FIFO → check stage); enforcent's
+180 all start at one L2 fill-buffer label register. They fall among the
+1,000 because those builds' Vortex paths have more slack, not because they
+got worse (full's stall path: +2.243 ns now, +2.323 ns on 8 Dec). The
+registers of the 8 Dec fix have at least +4.36 ns, and no path through the
+scrub logic is among any build's 1,000.
 
-Enforce's worst Vortex path is a stream buffer in the L3 bypass
-(`core_bus_nc_switch` response arbiter, `valid_in_r` → `data_out_r`), 1 LUT
-level and 98% wire: the same kind of high-fanout path that was the full
-build's worst before the fix (+0.736 ns, the L3 memory-response crossbar).
-It contains no checker logic, and which build gets the outlier changed
-with the rebuild, so it is placement, not the checker.
+The worst Vortex path is a stream-buffer or queue path in the L2 or L3 in
+every build, 1–5 LUT levels and over 90% wire. The 8 Dec outliers in
+enforce and enforcent (+0.84 and +0.86 ns) are gone in the same
+configurations, so they were placement, not the checker.
 
 **What the data supports:** the checker adds no logic to any timing-critical
 path. In every build the overall critical path is in the board harness, and
