@@ -110,3 +110,21 @@ is also what full gives, in both rounds.
 
 These scripts do not exercise either change: no tainted core writes the
 IO aperture, and none reads MCYCLE or MINSTRET after a kernel change.
+
+## Launch-wide taint (`rtl-freeze-2026-12-10`)
+
+`f6_enforce/` and `f6_enforcelt/` hold the same eight runs on the enforce
+and enforcelt bitstreams built at `rtl-freeze-2026-12-10` (checksums in
+`../synth/README.md`). That tag adds launch-wide taint as an option; the
+enforce bitstream has it off (the same configuration data as
+`f5_enforce`'s), enforcelt has it on. Every script, kernel and
+`vx_host.tcl` is the same file as in `f5_*`. Each run folder holds a
+`testbench/` folder with the same script run on the tag's Verilator
+testbench of that build.
+
+All 16 runs pass with the enforce verdicts. All 60 board dumps are
+byte-identical to the testbench's and to the `f5_enforce` board dumps,
+and `RUN_CYCLES` is the same as in `f5_enforce` in every run.
+
+These kernels run one tenant's work per core, so the pooling itself is
+not exercised; the `xcore` exhibit is not on the board.

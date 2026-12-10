@@ -1,0 +1,13 @@
+tb: load 220 bytes at 0x80000000
+tb: claim: images 0x80100000 -> H, RW, trusting R grant to M (issuer 0)
+tb: claim: code granule 0x80000000 (mown 0x80080000) -> M, RWX (issuer 1)
+tb: claim: stack granule 0xfff00000 (out 0xfff80000, origin 0xfff81000) -> M + H, RW (issuer 1)
+tb: launch 0 as M: train
+tb: run done, RUN_CYCLES=17399 start_ack=1
+tb: launch 1 as M: export before release
+tb: run done, RUN_CYCLES=1197 start_ack=1
+tb: release: H leaves out (and origin, same granule)
+tb: launch 2 as M: export after release, clean boundary
+tb: run done, RUN_CYCLES=25501 start_ack=1
+tb: DCR writes 90, cycles 162484, DECERR beats 0, PASSED
+rc=0

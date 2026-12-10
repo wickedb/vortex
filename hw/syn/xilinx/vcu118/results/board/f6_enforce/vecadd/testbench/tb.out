@@ -1,0 +1,37 @@
+tb: load 29928 bytes at 0x80000000
+#0: >> Starting host part of the code in hostless mode (coreid=0, warpid=0. threadid=0)
+#0: >> Malloc Pool address: 80007504
+#0: >> Malloc Pool size: 1048576
+#0: >> Allocating buffers
+#0: >> Initializing buffers
+#0: >> src0 buffer [0x80007504]: 00 02 04 06 08 10 12 14 16 18 20 22 24 26 28 30 
+#0: >> src1 buffer [0x80007544]: 00 03 06 09 12 15 18 21 24 27 30 33 36 39 42 45 
+#0: >> kernel_arg.src0: 80007504
+#0: >> kernel_arg.src1: 80007544
+#0: >> kernel_arg.dst: 80007584
+#0: >> kernel_arg.num_elements: 16
+#0: >> Launching kernel (spawning lots of threads)
+#8: [+] I am thread 8, I am adding 16 and 24
+#0: [+] I am thread 0, I am adding 0 and 0
+#4: [+] I am thread 4, I am adding 8 and 12
+#12: [+] I am thread 12, I am adding 24 and 36
+#1: [+] I am thread 1, I am adding 2 and 3
+#9: [+] I am thread 9, I am adding 18 and 27
+#5: [+] I am thread 5, I am adding 10 and 15
+#13: [+] I am thread 13, I am adding 26 and 39
+#2: [+] I am thread 2, I am adding 4 and 6
+#10: [+] I am thread 10, I am adding 20 and 30
+#6: [+] I am thread 6, I am adding 12 and 18
+#14: [+] I am thread 14, I am adding 28 and 42
+#3: [+] I am thread 3, I am adding 6 and 9
+#7: [+] I am thread 7, I am adding 14 and 21
+#11: [+] I am thread 11, I am adding 22 and 33
+#15: [+] I am thread 15, I am adding 30 and 45
+#0: >> Kernel finished executing
+#0: >> we're back to single threaded execution (coreid=0, warpid=0. threadid=0)
+#0: dst: 0 5 10 15 20 25 30 35 40 45 50 55 60 65 70 75 
+#0: *** Vortex successfully ran in hostless mode! ***
+tb: run done, RUN_CYCLES=12413300 start_ack=1
+tb: exit code 0
+tb: DCR writes 17, cycles 12447936, DECERR beats 0, PASSED
+rc=0

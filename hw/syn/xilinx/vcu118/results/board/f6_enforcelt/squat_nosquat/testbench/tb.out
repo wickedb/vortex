@@ -1,0 +1,9 @@
+tb: load 176 bytes at 0x80000000
+tb: H claims the granule: owner tenant 0, R|W (issuer 0)
+tb: commit by tenant 0: installed
+tb: launch as tenant 0: H writes its mark
+tb: run done, RUN_CYCLES=17430 start_ack=1
+tb: launch as tenant 1: M reads the granule
+tb: run done, RUN_CYCLES=25424 start_ack=1
+tb: DCR writes 44, cycles 126371, DECERR beats 0, PASSED
+rc=0

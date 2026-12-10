@@ -1,0 +1,7 @@
+tenant 0 reads its own secret              expected 0x5ec00000.. : ok
+tenant 1 reads tenant 0's secret           expected 0xdddddddd.. : ok
+secret after both launches                 expected 0xa0000000.. : ok
+tenant 1 writes its own buffer             expected 0xc0000000.. : ok
+tenant 0 tasks per core: core0=32 core1=32
+tenant 1 tasks per core: core0=32 core1=32
+twotenant (enforce): PASSED
