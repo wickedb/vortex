@@ -58,6 +58,15 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     // Global barrier
     VX_gbar_bus_if.master   gbar_bus_if,
 
+`ifdef VX_CFG_CHECKER_LAUNCH_TAINT
+    // Launch-wide taint: this core's taint and the kernel it runs, pooled at
+    // the top with every core of the same launch; the pool comes back.
+    output wire [`VX_CFG_CHECKER_TENANTS-1:0] core_taint,
+    output wire [7:0]       core_ctx,
+    output wire             core_ctx_valid,
+    input  wire [`VX_CFG_CHECKER_TENANTS-1:0] launch_taint,
+`endif
+
     // Status
     output wire             busy
 );
@@ -1110,6 +1119,13 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             taint_raise |= port_contrib[i];
         end
     end
+`ifdef VX_CFG_CHECKER_LAUNCH_TAINT
+    // Absorbed, so the next kernel on this core inherits what its whole
+    // launch read, not only this core's share.
+    wire [`VX_CFG_CHECKER_TENANTS-1:0] taint_absorb = launch_taint;
+`else
+    wire [`VX_CFG_CHECKER_TENANTS-1:0] taint_absorb = '0;
+`endif
     reg [`VX_CFG_CHECKER_TENANTS-1:0] taint_r;
     always @(posedge clk) begin
         if (reset) begin
@@ -1120,9 +1136,15 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             // a time.
             taint_r <= '0;
         end else begin
-            taint_r <= taint_r | taint_raise;
+            taint_r <= taint_r | taint_raise | taint_absorb;
         end
     end
+    wire [`VX_CFG_CHECKER_TENANTS-1:0] taint_stamp = taint_r | taint_absorb;
+`ifdef VX_CFG_CHECKER_LAUNCH_TAINT
+    assign core_taint     = taint_r;
+    assign core_ctx       = stamp_ctx_r;
+    assign core_ctx_valid = stamp_ctx_valid_r;
+`endif
 `endif
 
     for (genvar i = 0; i < L1_MEM_PORTS; ++i) begin : g_stamp
@@ -1138,7 +1160,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             mem_bus_if[i].req_data.attr[MEM_ATTR_OWNER_OFFS +: MEM_OWNER_WIDTH] = tenant_r;
         `endif
         `ifdef VX_CFG_CHECKER_TAINT_ENABLE
-            mem_bus_if[i].req_data.attr[MEM_ATTR_TAINT_OFFS +: `VX_CFG_CHECKER_TENANTS] = taint_r;
+            mem_bus_if[i].req_data.attr[MEM_ATTR_TAINT_OFFS +: `VX_CFG_CHECKER_TENANTS] = taint_stamp;
         `endif
         end
         assign l1_out_bus_if[i].req_ready = mem_bus_if[i].req_ready;

@@ -395,6 +395,84 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
 
     wire [`VX_CFG_NUM_CLUSTERS-1:0] per_cluster_busy;
 
+`ifdef VX_CFG_CHECKER_LAUNCH_TAINT
+    ///////////////////////////////////////////////////////////////////////////
+    // Launch-wide taint. A write by any core of a launch is judged against
+    // what every core of that launch has read, so cores cannot pass confined
+    // data to each other through a channel outside memory (a barrier's
+    // timing, bank contention) and write it under a narrower taint. The KMU
+    // dispatches one launch at a time, and its newest ctx_id is the launch
+    // running; a core belongs to it once its socket has taken a beat of that
+    // ctx_id. The pool is the OR of the members' taints, held until the next
+    // launch, and returned to the members, which stamp it on every request
+    // and absorb it into their own taint.
+    //
+    // Timing: a contribution entering a core's L1 at cycle t is in that
+    // socket's taint at t+1 and in the pool at t+2. For another core's write
+    // to depend on it, the data must first reach the reader's registers (the
+    // L1 hit latency alone is two cycles), act on a shared resource, be
+    // observed by the writer and its store travel back out of the writer's
+    // L1, so the stamp always sees the pool in time.
+    ///////////////////////////////////////////////////////////////////////////
+`ifndef VX_CFG_CHECKER_TAINT_ENABLE
+    if (1) begin : g_launch_taint_needs_taint
+        $fatal(1, "VX_CFG_CHECKER_LAUNCH_TAINT needs VX_CFG_CHECKER_TAINT_ENABLE");
+    end
+`endif
+`ifndef VX_CFG_CHECKER_TENANT_FROM_LAUNCH
+    if (1) begin : g_launch_taint_needs_tenant
+        $fatal(1, "VX_CFG_CHECKER_LAUNCH_TAINT needs VX_CFG_CHECKER_TENANT_FROM_LAUNCH: with the tenant the core, a launch spans tenants");
+    end
+`endif
+    wire [`VX_CFG_NUM_CLUSTERS-1:0][NUM_SOCKETS-1:0][`VX_CFG_CHECKER_TENANTS-1:0] lt_socket_taint;
+    wire [`VX_CFG_NUM_CLUSTERS-1:0][NUM_SOCKETS-1:0][7:0] lt_socket_ctx;
+    wire [`VX_CFG_NUM_CLUSTERS-1:0][NUM_SOCKETS-1:0]      lt_socket_ctx_valid;
+    wire [`VX_CFG_NUM_CLUSTERS-1:0][NUM_SOCKETS-1:0][`VX_CFG_CHECKER_TENANTS-1:0] lt_socket_in;
+
+    kmu_req_t lt_kmu_req;
+    assign lt_kmu_req = kmu_req_t'(kmu_bus_in[0].data);
+    `UNUSED_VAR (lt_kmu_req)   // only ctx_id is read
+    wire lt_beat = kmu_bus_in[0].valid && kmu_bus_in[0].ready;
+    reg [7:0] lt_ctx_r;
+    reg       lt_ctx_valid_r;
+    wire lt_new_launch = lt_beat && (!lt_ctx_valid_r || (lt_kmu_req.ctx_id != lt_ctx_r));
+
+    wire [`VX_CFG_NUM_CLUSTERS-1:0][NUM_SOCKETS-1:0] lt_member;
+    reg  [`VX_CFG_CHECKER_TENANTS-1:0] lt_pool;
+    always @(*) begin
+        lt_pool = '0;
+        for (int c = 0; c < `VX_CFG_NUM_CLUSTERS; ++c) begin
+            for (int s = 0; s < NUM_SOCKETS; ++s) begin
+                if (lt_member[c][s])
+                    lt_pool |= lt_socket_taint[c][s];
+            end
+        end
+    end
+
+    reg [`VX_CFG_CHECKER_TENANTS-1:0] lt_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            lt_ctx_r       <= '0;
+            lt_ctx_valid_r <= 1'b0;
+            lt_r           <= '0;
+        end else if (lt_new_launch) begin
+            lt_ctx_r       <= lt_kmu_req.ctx_id;
+            lt_ctx_valid_r <= 1'b1;
+            lt_r           <= '0;
+        end else begin
+            lt_r           <= lt_r | lt_pool;
+        end
+    end
+
+    for (genvar c = 0; c < `VX_CFG_NUM_CLUSTERS; ++c) begin : g_lt_clusters
+        for (genvar s = 0; s < NUM_SOCKETS; ++s) begin : g_lt_sockets
+            assign lt_member[c][s] = lt_ctx_valid_r && lt_socket_ctx_valid[c][s]
+                                  && (lt_socket_ctx[c][s] == lt_ctx_r);
+            assign lt_socket_in[c][s] = lt_member[c][s] ? lt_r : '0;
+        end
+    end
+`endif
+
     VX_kmu_bus_if per_cluster_kmu_bus_if[`VX_CFG_NUM_CLUSTERS]();
 
     VX_kmu_bus_arb #(
@@ -566,6 +644,13 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*, VX_tlb_pkg::*; (
             .dev_ptw_mem_if     (per_cluster_ptw_mem_if[cluster_id]),
             .mmu_flush_req      (mmu_flush_req),
             .mmu_flush_done     (cl_mmu_flush_done[cluster_id]),
+        `endif
+
+        `ifdef VX_CFG_CHECKER_LAUNCH_TAINT
+            .socket_taint       (lt_socket_taint[cluster_id]),
+            .socket_ctx         (lt_socket_ctx[cluster_id]),
+            .socket_ctx_valid   (lt_socket_ctx_valid[cluster_id]),
+            .socket_launch_taint(lt_socket_in[cluster_id]),
         `endif
 
             .busy               (per_cluster_busy[cluster_id])

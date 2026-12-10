@@ -55,6 +55,14 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
     output wire                    mmu_flush_done,
 `endif
 
+`ifdef VX_CFG_CHECKER_LAUNCH_TAINT
+    // Each socket's taint and kernel, up to the device pool; the pool down.
+    output wire [NUM_SOCKETS-1:0][`VX_CFG_CHECKER_TENANTS-1:0] socket_taint,
+    output wire [NUM_SOCKETS-1:0][7:0] socket_ctx,
+    output wire [NUM_SOCKETS-1:0]      socket_ctx_valid,
+    input  wire [NUM_SOCKETS-1:0][`VX_CFG_CHECKER_TENANTS-1:0] socket_launch_taint,
+`endif
+
     // Status
     output wire                 busy
 );
@@ -406,6 +414,13 @@ module VX_cluster import VX_gpu_pkg::*, VX_tlb_pkg::*;
             .kmu_bus_if     (per_socket_kmu_bus_if[socket_id +: 1]),
 
             .gbar_bus_if    (per_socket_gbar_bus_if[socket_id]),
+
+        `ifdef VX_CFG_CHECKER_LAUNCH_TAINT
+            .core_taint     (socket_taint[socket_id]),
+            .core_ctx       (socket_ctx[socket_id]),
+            .core_ctx_valid (socket_ctx_valid[socket_id]),
+            .launch_taint   (socket_launch_taint[socket_id]),
+        `endif
 
             .busy           (per_socket_busy[socket_id])
         );
