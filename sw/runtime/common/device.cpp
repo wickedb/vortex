@@ -856,32 +856,54 @@ vx_result_t Device::cp_submit_dcr_write(uint32_t addr, uint32_t value) {
     p32[1] = addr;
     p32[3] = value;
     auto r = cp_submit_cl_(cl);
-    if (r == VX_SUCCESS) {
-        note_setup_write_(addr, value);
+    if (r == VX_SUCCESS && note_setup_write_(addr, value)) {
+        r = cp_submit_cache_flush();
     }
     return r;
 }
 
-void Device::note_setup_write_(uint32_t addr, uint32_t value) {
+bool Device::note_setup_write_(uint32_t addr, uint32_t value) {
     auto& q = cpq_();
     const uint64_t lo = q.stg_base, hi = q.stg_base + q.stg_size;
     switch (addr) {
-    case VX_DCR_CHECKER_BUF_BASE: q.stg_base = value; break;
-    case VX_DCR_CHECKER_BUF_SIZE: q.stg_size = value; break;
+    case VX_DCR_CHECKER_BUF_BASE:     q.stg_base = value; break;
+    case VX_DCR_CHECKER_BUF_SIZE:     q.stg_size = value; break;
+    case VX_DCR_CHECKER_BUF_PERMS:    q.stg.perms = value & 7; break;
+    case VX_DCR_CHECKER_BUF_JOINT:    q.stg.joint = value; break;
+    case VX_DCR_CHECKER_BUF_SHARED:   q.stg.shared = value & 7; break;
+    case VX_DCR_CHECKER_BUF_CONFINED: q.stg.confined = value & 1; break;
+    case VX_DCR_CHECKER_BUF_GRANTEE:  q.stg.grantee = value; break;
+    case VX_DCR_CHECKER_BUF_EPOCH:    q.stg.lease = value; break;
     case VX_DCR_CHECKER_EPOCH:
         // The checker ignores an epoch write that does not increase it.
-        if (value > q.epoch) { q.epoch = value; ++q.revokes; }
+        if (value > q.epoch) q.epoch = value;
         break;
     case VX_DCR_CHECKER_BUF_COMMIT: {
+        // A label filled under the old terms outlives this commit until a
+        // flush. It grants more than the new header only if it names a
+        // co-owner the new one drops, or a grant that is still live and that
+        // the new terms do not contain; renewals and widenings need no flush.
+        const auto& n = q.stg;
+        bool narrows = false, covered = false;
         for (auto& o : q.owned) {
-            if (lo >= o.base && hi <= o.base + o.size && o.revokes != q.revokes) {
-                o.revokes = q.revokes;
-                return;
+            if (!(o.base < hi && lo < o.base + o.size)) continue;
+            const auto& p = o.terms;
+            const bool live = p.shared != 0 && q.epoch <= p.lease;
+            const bool contained = n.grantee == p.grantee
+                && (n.shared & p.shared) == p.shared
+                && (p.confined || !n.confined)
+                && n.lease >= p.lease;
+            if ((p.joint & ~n.joint) != 0 || (live && !contained)) narrows = true;
+            if (lo >= o.base && hi <= o.base + o.size) {
+                covered = true;
+                o.terms = n;
             }
         }
-        q.setup_since_flush = true;
-        q.owned.push_back({lo, hi - lo, q.revokes});
-        break;
+        if (!covered) {
+            q.setup_since_flush = true;
+            q.owned.push_back({lo, hi - lo, n});
+        }
+        return narrows;
     }
     case VX_DCR_CHECKER_BUF_LEAVE:
         q.setup_since_flush = true;
@@ -893,6 +915,7 @@ void Device::note_setup_write_(uint32_t addr, uint32_t value) {
     default:
         break;
     }
+    return false;
 }
 
 vx_result_t Device::flush_after_setup_() {

@@ -418,7 +418,8 @@ private:
     vx_result_t flush_after_setup_();
     // Track the checker setup a queue issues, to decide whether its next
     // launch needs flush_after_setup_.
-    void note_setup_write_(uint32_t addr, uint32_t value);
+    // Returns true when the write needs a flush before anything else runs.
+    bool note_setup_write_(uint32_t addr, uint32_t value);
     uint32_t cp_qoff_(uint32_t off) const;
     // Allocate hardware queue q's ring / head / completion buffers and
     // program its registers. Caller holds cp_mu_ (or runs before any
@@ -501,17 +502,23 @@ private:
         // lock held.
         uint64_t batch_target    = 0;
         bool     satp_programmed = false;   // device MMU root sent on this queue
-        // A setup commit since this queue's last flush that can leave a
-        // shared-cache line with a label more permissive than its new header.
+        // A claim or leave since this queue's last flush: shared-cache lines
+        // may carry the granule's old label until the next flush, which runs
+        // before this queue's next launch or memory command.
         bool     setup_since_flush = false;
-        // Ranges this queue has committed as owner, each with the number of
-        // epoch advances this queue had made at its last commit. A re-commit
-        // after an advance cannot leave a more permissive label: every label
-        // built from the old header carries a revoked lease.
-        struct OwnedRange { uint64_t base, size; uint32_t revokes; };
+        // The terms a commit stages, and the terms last committed for each
+        // range this queue owns. A re-commit that narrows a grant still live
+        // under its old lease is flushed at once: until then a grantee could
+        // hit lines labeled with the old, wider grant.
+        struct Terms {
+            uint32_t perms = 0, joint = 0, shared = 0, confined = 0;
+            uint32_t grantee = 0, lease = VX_CHECKER_GRANT_NO_EXPIRY;
+        };
+        struct OwnedRange { uint64_t base, size; Terms terms; };
         std::vector<OwnedRange> owned;
         uint64_t stg_base = 0, stg_size = 0;
-        uint32_t epoch = 0, revokes = 0;
+        Terms    stg;
+        uint32_t epoch = 0;
     };
     std::vector<CpQueue>           cp_queues_;         // sized by CP_DEV_CAPS.NUM_QUEUES
     uint64_t                       cp_num_cores_       = 0; // cached VX_CAPS_NUM_CORES, used for CMD_CACHE_FLUSH
