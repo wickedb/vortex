@@ -1,9 +1,13 @@
 # VCU118: timing analysis of the memory checker (preliminary)
 
-RTL: `rtl-freeze-2026-12-09`, the IO-aperture fix and the counter scrub.
-Builds of 9–10 Dec 2026. The results of the previous tag,
-`rtl-freeze-2026-12-08`, are kept as "8 Dec" rows; the 8 Dec document
-also kept the `rtl-freeze-2026-12-04` numbers, which are in its git history.
+RTL: `rtl-freeze-2026-12-10`, launch-wide taint (off by default). Builds
+of 10 Dec 2026. With the option off, the plain, full, enforce and
+enforcent builds have the same configuration data as their
+`rtl-freeze-2026-12-09` builds (the bitstreams differ only in the header's
+build date), so their timing is unchanged and the tables below hold for
+both tags. A fifth build, enforcelt, turns launch-wide taint on (section
+4, "Launch-wide taint"). The results of `rtl-freeze-2026-12-08` are kept
+as "8 Dec" rows; earlier numbers are in this file's git history.
 
 Does the memory checker change the critical path? This is a preliminary
 answer from four VCU118 implementation runs. They have the same RTL, tools,
@@ -25,6 +29,10 @@ configuration. Area is not covered here; see `area_analysis.md`.
   path.** The path's RTL is the same in every build, and the spread is not
   in configuration order: this time enforce, the largest checker build, has
   the most slack, and plain is second.
+- **Launch-wide taint is not near the critical path either.** In
+  enforcelt the whole-design worst path is still in the harness (+0.424 ns,
+  104.4 MHz); the pool and the socket taint registers have at least
+  +3.46 ns, and none of them is among the 1,000 worst Vortex paths.
 - **Vortex's own worst path has +1.21 to +1.60 ns in every build, and is
   never checker logic.** The 0.84–0.86 ns outliers of the 8 Dec enforce and
   enforcent builds are gone, which again points to placement, not to the
@@ -44,7 +52,8 @@ particular about Fmax.
 
 All four builds share the following:
 
-- RTL `rtl-freeze-2026-12-09` (`8dd1b53bd`, branch `setup-fix`).
+- RTL `rtl-freeze-2026-12-10` (`cd31f8696`, branch `setup-fix`); for the
+  first four builds, equally `rtl-freeze-2026-12-09` (`8dd1b53bd`).
 - Vivado 2023.1 and part `xcvu9p-flga2104-2L-e`.
 - Default synthesis and implementation directives.
 - A 100 MHz kernel clock (10 ns period).
@@ -58,6 +67,7 @@ All four builds share the following:
 | full | `CHECKER_ENABLE`, `CHECKER_TAINT_ENABLE`, `CHECKER_TENANT_FROM_LAUNCH` | reports denies, still forwards them |
 | enforce | full + `CHECKER_ENFORCE=1` | poisons denied reads, drops denied writes |
 | enforcent | enforce without `CHECKER_TAINT_ENABLE` | as enforce, without confinement by taint |
+| enforcelt | enforce + `CHECKER_LAUNCH_TAINT` | as enforce, with each write judged against the whole launch's taint |
 
 Each build was implemented once. The enforce build has every RTL change of
 the full build plus more, and enforcent has all of enforce's except taint,
@@ -80,6 +90,13 @@ From `timing.rpt` of each build, all clocks:
 | Critical path | `code_ctrl` → `code_mem` | `code_ctrl` → `code_mem` | `code_ctrl` → `code_mem` | `code_ctrl` → `code_mem` |
 | Logic levels | 0 | 0 | 0 | 0 |
 | Data path (wire) | 9.411 ns (9.332) | 9.394 ns (9.314) | 9.233 ns (9.154) | 9.155 ns (9.076) |
+
+enforcelt: WNS +0.424 / 0 ns, WHS +0.009 ns, Fmax ≈ 104.4 MHz. Its
+critical path is another harness path: the LOW block-RAM window's output
+mux register (`low_mem` `sel_pipe`) into the LOW controller's AXI read
+data (`low_ctrl` `axi_rdata_int`), 2 LUT levels, 9.551 ns data path
+(9.299 ns wire). It is the same RTL in every build, and none of it is
+Vortex.
 
 8 Dec: WNS +0.629 (plain), +0.546 (full), +0.444 (enforce), +0.605 ns
 (enforcent), the same critical path, data path 8.687, 8.754, 9.273 and
@@ -170,6 +187,35 @@ constant values without the checker.
 worst is +2.243 ns in full and +3.103 ns in enforce: the stall path of
 note 2.
 
+### Launch-wide taint (enforcelt)
+
+The same queries on the enforcelt build, plus the worst setup slack from
+and to the new registers (`lt_cells.tcl`): the pool in `Vortex` (`lt_r`,
+`lt_ctx_r`, `lt_ctx_valid_r`) and each socket's `taint_r`, which now
+absorbs the pool.
+
+| | enforce | enforcelt |
+|---|---|---|
+| Worst Vortex path, slack | +1.207 ns | +1.347 ns |
+| Worst path | L2 bypass response arbiter → L2 bank 2 `core_rsp_queue` (5 levels) | L3 bank 0 `reg_dat` → L3 `data_store` BRAM address (1 level, 8.26 ns wire) |
+| Median slack of the 1,000 | 2.05 ns | 2.28 ns |
+| Checker/label/taint paths among the 1,000 | 5 | **0** |
+| Worst slack into or out of `chk_inst` | +2.662 ns | +2.643 ns |
+| Worst slack into or out of label cells | +2.654 ns | +2.576 ns |
+| `lt_r` (8 FFs), from / to | — | +5.511 / +4.895 ns |
+| `lt_ctx_r` (8 FFs), from / to | — | +3.462 / +7.576 ns |
+| `lt_ctx_valid_r`, from / to | — | +3.735 / +7.577 ns |
+| socket 0 `taint_r`, from / to | +7.529 / +4.046 ns | +5.806 / +4.935 ns |
+| socket 1 `taint_r`, from / to | +7.495 / +4.091 ns | +5.802 / +4.887 ns |
+| The 8 Dec fix's registers, worst | +4.669 ns | +5.710 ns |
+
+The worst launch-taint path starts at `lt_ctx_r` (+3.46 ns): the launch
+compare that decides which sockets belong to the current launch. The pool
+itself and the stamp into each socket have at least +4.89 ns. The plan's
+expectation, no new logic level on a critical path and Fmax unchanged,
+holds: the WNS difference to enforce (−0.146 ns) is on a harness path with
+no Vortex logic, the same placement variation as section 5.
+
 8 Dec:
 
 | | plain | full | enforce | enforcent |
@@ -232,16 +278,16 @@ change to the critical path's logic.
 
 ### Power (vectorless estimate)
 
-`report_power` on the routed checkpoints of plain and enforce, with
+`report_power` on the routed checkpoints of plain, enforce and enforcelt, with
 Vivado's default activity (no simulation or board activity file). This is
 the tool's estimate, not a measurement:
 
-| | plain | enforce |
-|---|---|---|
-| Total on-chip | 5.610 W | 5.385 W |
-| Dynamic / device static | 3.082 / 2.528 W | 2.860 / 2.525 W |
-| Vortex IP (`vortex`) | 2.071 W | 1.861 W |
-| Confidence level | Medium | Medium |
+| | plain | enforce | enforcelt |
+|---|---|---|---|
+| Total on-chip | 5.610 W | 5.385 W | 5.344 W |
+| Dynamic / device static | 3.082 / 2.528 W | 2.860 / 2.525 W | 2.820 / 2.525 W |
+| Vortex IP (`vortex`) | 2.071 W | 1.861 W | 1.814 W |
+| Confidence level | Medium | Medium | Medium |
 
 8 Dec: 5.646 W (plain) and 5.406 W (enforce) total; Vortex 2.071 and
 1.848 W.
@@ -316,7 +362,9 @@ foreach {tag pat} {checker *chk_inst* label *label*} {
 
 The fix's registers were queried the same way, in `fix_cells.tcl`, with
 the patterns `*chk_inst*seq_r_reg*`, `*chk_inst*refused_r_reg*`,
-`*chk_inst*ins_iss_reg*` and `*chk_inst*pend*`. The power estimate is
+`*chk_inst*ins_iss_reg*` and `*chk_inst*pend*`, and launch-wide taint's
+in `lt_cells.tcl`, with `*/lt_r_reg*`, `*/lt_ctx_r_reg*`,
+`*/lt_ctx_valid_r_reg*` and `*socket/taint_r_reg*` grouped by socket. The power estimate is
 `report_power` on the routed checkpoint, with no activity file.
 
 The CSVs and the worst-slack outputs of every build, of this round
