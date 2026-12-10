@@ -60,3 +60,35 @@ Also:
 |---|---|
 | `fix_cells.tcl`, `fix_cells_{full,enforce}_f4.txt` | worst slack from and to the registers the fix adds (`seq_r`, `refused_r`, `ins_iss`) and the pending FIFO, and to any `*ctrl*setup*` register (there are none: the control block reads the checker's outputs directly) |
 | `power.tcl`, `power_{plain,enforce}_f4.rpt`, `…_hier.rpt` | `report_power` on the routed checkpoint with default (vectorless) activity: the tool's estimate only, see `perf_analysis_prelim.md` §5 |
+
+## After the IO-aperture fix (`rtl-freeze-2026-12-09`)
+
+The `_f5` files are the same analysis on the four builds at that tag
+(`../synth/*_f5`, checkpoint SHA-256 in `../synth/README.md`), run on
+10 Dec 2026 with the same `vx_paths.tcl`, `fix_cells.tcl` and `power.tcl`:
+
+| | plain_f5 | full_f5 | enforce_f5 | enforcent_f5 |
+|---|---|---|---|---|
+| Worst Vortex path, slack | +1.358 ns | +1.599 ns | +1.207 ns | +1.393 ns |
+| Median slack of the 1,000 | 2.505 ns | 2.722 ns | 2.049 ns | 2.266 ns |
+| Checker/label paths among the 1,000 | 2 | 248 | 5 | 180 |
+| Their slack | +2.627 to +2.668 ns | +2.243 to +2.902 ns | +2.186 to +2.281 ns | +2.053 to +2.475 ns |
+| Worst slack into or out of `chk_inst` | no cells | +2.243 ns | +2.662 ns | +3.037 ns |
+| Worst slack into or out of label cells | +3.286 ns | +3.332 ns | +2.654 ns | +2.053 ns |
+
+- plain_f5: both paths start at the constant `fbuf_label_r` of L2 bank 3.
+- full_f5: 229 run from the pending-FIFO state to `s1_data` (the stall
+  path of full_f4), 11 from the DCR request issuer to the checker's
+  `epoch_r`, 8 are in the L2 cache.
+- enforce_f5: all 5 go through the stack check (`chk_stack_allow`) of the
+  L2 bank 2 MSHR store.
+- enforcent_f5: all 180 start at L2 bank 1's `fbuf_label_r[0]` and end in
+  the same bank's `core_rsp_queue`.
+
+`fix_cells_{full,enforce}_f5.txt`: the 8 Dec fix's registers have at
+least +4.361 ns (full, into `refused_r`) and +4.669 ns (enforce, into
+`seq_r`); the pending FIFO +2.243 and +3.103 ns.
+
+`power_{plain,enforce}_f5.rpt`: 5.610 W and 5.385 W on chip (Vortex IP
+2.071 and 1.861 W), vectorless, Medium confidence. As with `_f4`, the
+estimate puts enforce below plain and is not a power cost for the checker.
