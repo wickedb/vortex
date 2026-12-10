@@ -15,6 +15,9 @@
 // queue). Tenant 1 launches from queue 1 under the grant (real data); tenant
 // 0 revokes; tenant 1 launches again (poison); tenant 0 launches as the
 // owner (reads, and its write lands).
+// -T (with -L): the owner withdraws the grant by re-committing the range
+// with no grant, its epoch unchanged. With -K the granted lines are still in
+// the shared caches, labeled with the grant; tenant 1 must still read poison.
 // Without the checker armed, revocation has no effect and the test FAILS —
 // the control result.
 

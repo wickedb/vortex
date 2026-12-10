@@ -48,17 +48,19 @@ const char* kernel_file = "kernel.vxbin";
 uint32_t    size        = 1024;
 bool        per_launch  = false;   // -L: one launch per tenant (spec T3)
 bool        keep_caches = false;   // -K: tenant 1 skips the flush after its launches
+bool        tighten     = false;   // -T: withdraw the grant by re-commit, not by epoch
 
 void parse_args(int argc, char** argv) {
     int c;
-    while ((c = getopt(argc, argv, "n:k:LKh")) != -1) {
+    while ((c = getopt(argc, argv, "n:k:LKTh")) != -1) {
         switch (c) {
             case 'n': size        = std::atoi(optarg); break;
             case 'k': kernel_file = optarg;            break;
             case 'L': per_launch  = true;              break;
             case 'K': keep_caches = true;              break;
+            case 'T': tighten     = true;              break;
             default:
-                std::cout << "Usage: [-k kernel] [-n words] [-L (one launch per tenant)] [-K (with -L: the grantee's granted launch skips its flush, VX_LAUNCH_FLAG_KEEP_CACHES)] [-h]" << std::endl;
+                std::cout << "Usage: [-k kernel] [-n words] [-L (one launch per tenant)] [-K (with -L: the grantee's granted launch skips its flush, VX_LAUNCH_FLAG_KEEP_CACHES)] [-T (with -L: the owner withdraws the grant by re-committing it without a grant, epoch unchanged)] [-h]" << std::endl;
                 std::exit(c == 'h' ? 0 : -1);
         }
     }
@@ -182,7 +184,13 @@ int main(int argc, char** argv) {
         }
         CHECK(vx_enqueue_launch(q1, &l1, 0, nullptr, nullptr));
         CHECK(vx_queue_finish(q1, VX_TIMEOUT_INFINITE));
-        CHECK(vx_enqueue_dcr_write(q, DCR_CHECKER_EPOCH, 1, 0, nullptr, nullptr));
+        if (tighten) {
+            // The range and owner terms are still staged on this queue.
+            CHECK(vx_enqueue_dcr_write(q, DCR_CHECKER_BUF_SHARED, 0, 0, nullptr, nullptr));
+            CHECK(vx_enqueue_dcr_write(q, DCR_CHECKER_BUF_COMMIT, 1, 0, nullptr, nullptr));
+        } else {
+            CHECK(vx_enqueue_dcr_write(q, DCR_CHECKER_EPOCH, 1, 0, nullptr, nullptr));
+        }
         CHECK(vx_queue_finish(q, VX_TIMEOUT_INFINITE));
         CHECK(vx_enqueue_launch(q1, &l2, 0, nullptr, nullptr));
         CHECK(vx_queue_finish(q1, VX_TIMEOUT_INFINITE));
