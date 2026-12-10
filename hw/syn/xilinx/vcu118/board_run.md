@@ -29,6 +29,15 @@ board run and to the tag's Verilator testbench, and `RUN_CYCLES` is
 unchanged. None of these scripts exercises either change (section 12).
 These are the exhibits to cite.
 
+**Launch-wide taint (10 Dec).** Tag `rtl-freeze-2026-12-10` adds
+launch-wide taint as an option. The same 16 runs were repeated on the
+enforce bitstream at that tag (option off, the same configuration data as
+the 12-09 enforce) and on a new enforcelt bitstream (option on). All pass
+with the enforce verdicts, every dump is byte-identical to the 12-09 board
+run and to the tag's testbench, and `RUN_CYCLES` is unchanged (section
+13). These kernels run one tenant's work per core, so they cannot show the
+pooling itself; the `xcore` exhibit is not on the board.
+
 Synthesis results, the full-vs-plain area and timing comparison, and the
 bring-up procedure are in `vcu118_bringup_machine.md`. This file records the
 board run.
@@ -789,4 +798,55 @@ log of the eight runs per bitstream. The kit has them in
   and xrtsim, and `twotenant -L -C` on SimX and rtlsim (their commit
   messages). A board case would need a host
   script for each.
+- **One run each.**
+
+## 13. Launch-wide taint: enforce and enforcelt (10 Dec)
+
+`rtl-freeze-2026-12-10` (`cd31f8696`) adds launch-wide taint behind
+`VX_CFG_CHECKER_LAUNCH_TAINT` (`launch_taint_handoff.md`): a write by any
+core of a launch is judged against the taint of all the launch's cores.
+With the option off the RTL is the same logic as `rtl-freeze-2026-12-09`;
+the enforce bitstream at the new tag differs from the 12-09 one only in
+the header's build date. The board runs used the two bitstreams the
+handoff names:
+
+| File | MD5 |
+|---|---|
+| `vcu118_vortex.bit` (enforce) | `79d90b9cc71dbf1b3320ed5c04366044` |
+| `vcu118_vortex.bit` (enforcelt) | `3796794f45dc817b1be505a52e2a56e9` |
+| `vcu118_vortex.ltx` | `f92b6645262a80a21b10c66a29c06008` |
+| `vx_host.tcl` | `d5bb16831fdf6bd93eed52df817db983` |
+| kernels and every `.vxh` | as in section 12 |
+
+| Run | enforce | enforcelt |
+|---|---|---|
+| `vecadd` | PASSED, exit code 0 | PASSED, exit code 0 |
+| `twotenant` | `enforce` PASSED | `enforce` PASSED |
+| `confine` main, `--no-clean`, `--trusting` | `enforce` PASSED (3) | `enforce` PASSED (3) |
+| `squat` default | `held` PASSED | `held` PASSED |
+| `squat --ignore` | `leak` PASSED | `leak` PASSED |
+| `squat --no-squat` | `denied` PASSED | `denied` PASSED |
+
+Cross-checks:
+
+- All 60 board dumps are byte-identical to the 12-09 enforce board run and
+  to the same scripts on the tag's Verilator testbench, which also passes
+  all 16 on both builds.
+- `RUN_CYCLES` equals the 12-09 enforce board run in every run, on both
+  bitstreams (vecadd 12,486,638). The testbench's counts are also
+  unchanged. Launch-wide taint adds no cycle here, as the plan predicts.
+
+On the board host the runs are in
+`~/vcu118_board_bundle/f6_{enforce,enforcelt}/<run>/`; the kit has them in
+`results/board/f6_{enforce,enforcelt}/`.
+
+### Caveats
+
+- **The pooling is not exercised.** Every kernel here runs one tenant's
+  work per core, so no core of a launch receives confined data from
+  another core without touching memory. The case it exists for, `xcore` (two cores of one
+  launch passing confined data through a global barrier's timing), needs
+  the command processor and a host script the board does not have. It is
+  shown on SimX, rtlsim and xrtsim (`eval/results/lt/`). These runs show
+  the option breaks nothing on the board.
 - **One run each.**
