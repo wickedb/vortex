@@ -122,6 +122,9 @@ private:
   // design's points (stamp when a request leaves the L1, snoop when a
   // response enters it), so the model can only over-restrict, never leak.
   // Kept across launches; cleared at a clean boundary (note_clean_boundary).
+  // Indexed by taint_slot(): the core, or with launch-wide taint the tenant,
+  // which pools every core of its launches.
+  static constexpr uint32_t TAINT_SLOTS = 256;
   mutable std::vector<uint32_t> taint_;
 
   // The launching tenant (tenant_from_launch). Written on the CP's thread
@@ -239,7 +242,7 @@ public:
     std::memset(poison_->data(), 0xDD, poison_->size());
     fault_q_.resize(config_.num_ports);
     rsp_ports_.resize(config_.num_ports, nullptr);
-    taint_.assign(MAX_TAINT_EIDS, 0);
+    taint_.assign(TAINT_SLOTS, 0);
   }
 
   void attach_rsp_port(uint32_t port, SimChannel<MemRsp>* chan) {
@@ -578,16 +581,16 @@ public:
     const bool ok = this->judge(label, eid, need, &contrib);
     if (!config_.taint || !ok || eid >= MAX_TAINT_EIDS)
       return ok;
-    return this->apply_taint(label, eid, is_write, contrib);
+    return this->apply_taint(label, this->taint_slot(hart_id), is_write, contrib);
   }
 
   // Confinement (kernel_identity_oct16.md). An allowed read raises the
   // reader's taint by its contributors; an allowed write must land in a
   // granule whose owners cover the writer's taint. Unclaimed memory covers
   // only an empty taint.
-  bool apply_taint(const MemLabel& label, uint32_t eid, bool is_write,
+  bool apply_taint(const MemLabel& label, uint32_t slot, bool is_write,
                    uint32_t contrib) const {
-    uint32_t& taint = taint_[eid];
+    uint32_t& taint = taint_.at(slot);
     if (is_write) {
       if ((taint & ~label.owners) != 0) {
         ++perf_stats_.taint_denies;
@@ -672,8 +675,12 @@ public:
     ran_ = true;
     last_tenant_ = tenant;
     clean_pending_.store(false);
-    if (scrub)
+    if (scrub) {
       ++perf_stats_.scrubs;
+      // Per-core taints clear with the scrub, as in the RTL socket.
+      if (!this->pooled_taint())
+        std::fill(taint_.begin(), taint_.end(), 0u);
+    }
     return scrub;
   }
 
@@ -690,6 +697,14 @@ private:
   // otherwise, in test mode, the core.
   uint32_t tenant_of(uint32_t hart_id) const {
     return config_.tenant_from_launch ? launch_tenant_.load() : this->core_of(hart_id);
+  }
+
+  bool pooled_taint() const {
+    return config_.launch_taint && config_.tenant_from_launch;
+  }
+
+  uint32_t taint_slot(uint32_t hart_id) const {
+    return this->pooled_taint() ? this->tenant_of(hart_id) : this->core_of(hart_id);
   }
 
   uint32_t core_of(uint32_t hart_id) const {
@@ -866,8 +881,8 @@ private:
       // The IO aperture (console, exit status) carries no header, so a
       // tainted tenant's write to it is refused here, as in the RTL checker.
       if (config_.taint && req.is_write() && req.addr_type() == AddrType::IO) {
-        const uint32_t eid = this->tenant_of(req.hart_id);
-        if (eid < MAX_TAINT_EIDS && taint_[eid] != 0) {
+        const uint32_t slot = this->taint_slot(req.hart_id);
+        if (slot < TAINT_SLOTS && taint_[slot] != 0) {
           ++perf_stats_.checked;
           ++perf_stats_.denies;
           ++perf_stats_.taint_denies;
@@ -1016,5 +1031,6 @@ bool MemChecker::env_config(Config* out) {
   out->taint          = env_flag("VX_CHECKER_TAINT", false);
   out->default_perms  = env_u32("VX_CHECKER_DEFAULT_PERMS", VX_CFG_CHECKER_DEFAULT_PERMS);
   out->tenant_from_launch = env_flag("VX_CHECKER_TENANT_FROM_LAUNCH", false);
+  out->launch_taint   = env_flag("VX_CHECKER_LAUNCH_TAINT", false);
   return true;
 }

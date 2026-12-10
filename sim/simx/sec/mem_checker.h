@@ -162,6 +162,10 @@ public:
     // The tenant a kernel runs as is the CP queue that launched it
     // (VX_CHECKER_TENANT_FROM_LAUNCH, spec T3). Off: the core (test mode).
     bool     tenant_from_launch = false;
+    // Launch-wide taint (VX_CHECKER_LAUNCH_TAINT=1, VX_CFG_CHECKER_LAUNCH_TAINT
+    // in RTL): with the tenant from the launch, one taint for all the cores
+    // of a launch. Off: one per core, as the RTL socket keeps it.
+    bool     launch_taint = false;
   };
 
   struct PerfStats {
