@@ -80,15 +80,18 @@ is no FPU IP in this flow.
 
 ## Status
 
-- **RTL `rtl-freeze-2026-12-09`** (the IO-aperture refusal and the
-  MCYCLE/MINSTRET scrub, on top of the setup-path fix). The board
-  bitstreams are the full and enforce builds at that tag: `vcu118_vortex.bit`
-  MD5 `3fe7a1638762de0df6ef2384978384d9` (full, the control) and
-  `b37e7bca7e20b5d6e855c88f779963e8` (enforce), `vcu118_vortex.ltx` MD5
-  `f92b6645262a80a21b10c66a29c06008`. Plain and enforcent (enforce without
-  taint) were built for area and timing only. All four meet timing at
-  100 MHz (`vcu118_bringup_machine.md`). Every board run passes on them
-  (`board_run.md` §12). The bitstreams of `rtl-freeze-2026-12-08` (full
+- **RTL `rtl-freeze-2026-12-10`** (launch-wide taint, off by default, on
+  top of the IO-aperture refusal, the MCYCLE/MINSTRET scrub and the
+  setup-path fix). The board bitstreams are the enforce and enforcelt
+  (launch-wide taint on) builds at that tag: `vcu118_vortex.bit` MD5
+  `79d90b9cc71dbf1b3320ed5c04366044` (enforce) and
+  `3796794f45dc817b1be505a52e2a56e9` (enforcelt), `vcu118_vortex.ltx` MD5
+  `f92b6645262a80a21b10c66a29c06008`. Plain, full and enforcent were built
+  for area and timing only. All five meet timing at 100 MHz
+  (`vcu118_bringup_machine.md`). Every board run passes on both
+  (`board_run.md` §13). The bitstreams of `rtl-freeze-2026-12-09` (full
+  `3fe7a163…`, enforce `b37e7bca…`) have the same configuration data as
+  the 12-10 full and enforce and were used for the runs of §12. The bitstreams of `rtl-freeze-2026-12-08` (full
   `0dfaa6ed…`, enforce `93410060…`) were used for the 8 Dec runs. Those of
   `rtl-freeze-2026-12-04` (full `212f40a5…`, enforce `042ab76b…`) lack the
   setup-outcome registers; they were used for the runs before the
