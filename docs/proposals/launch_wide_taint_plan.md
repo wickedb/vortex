@@ -1,7 +1,40 @@
 # Launch-wide taint
 
-Status: plan, not built. Written 10 Dec 2026 against `rtl-freeze-2026-12-09`
-(`8dd1b53bd`).
+Status: built behind `VX_CFG_CHECKER_LAUNCH_TAINT` (off by default) at
+`rtl-freeze-2026-12-10`; FPGA area and timing pending (`enforcelt` in
+`hw/syn/xilinx/vcu118/launch_taint_handoff.md`). Planned 10 Dec 2026 against
+`rtl-freeze-2026-12-09` (`8dd1b53bd`).
+
+## As built (differs from the design below)
+
+The pool sits at the top level, not in the edge cache wrapper, and keys
+membership on the launch rather than on busy sockets:
+
+- Each socket exports `taint_r` and the ctx_id of its kernel (`VX_socket`,
+  `core_taint`, `core_ctx`). `VX_cluster` passes them up as vectors.
+- `Vortex.sv` tracks the KMU's newest ctx_id (one launch at a time), ORs
+  the taints of the sockets whose ctx_id matches into `lt_r`, clears it at
+  the next launch, and returns it only to those sockets.
+- Each socket stamps `taint_r | launch_taint` and absorbs `launch_taint`
+  into `taint_r`. A contribution is in the pool two cycles after it enters an
+  L1. Several clusters need no extra stage; a 2-cluster build elaborates and
+  runs `confine -L`.
+- SimX: taint is per core by default, as in the RTL; `VX_CHECKER_LAUNCH_TAINT=1`
+  pools it per tenant.
+- Cost estimate for the built form: about 17 FF (`lt_r`, `lt_ctx_r`) and
+  30–50 LUTs; the stamp is at most three LUT levels from flops on a data
+  field. Zero cycles: the five headline apps' full-arm cycles are identical
+  with the option on.
+
+Validation (`eval/results/lt/`, `eval/revalidate_lt.sh`): `xcore` leaks the
+32-bit word under per-core taint and is refused with the option on, on
+rtlsim (L2, L3, L2+L3), xrtsim and SimX; `confine -L` in L2, L3 and L2+L3,
+`revoke -L`, the sharing patterns and `medval -H` pass with it on (rtlsim's
+download checks fail as without it, the C++ CP judges no download); the
+SimX gate's 126 verdicts are identical per core and pooled. The formal model
+has a signal step between cores of a launch; mutant `per_core_taint` gives
+the `xcore` counterexample. No `model_parity` case: `xcore`'s spin loop
+makes retired instructions timing-dependent.
 
 ## Why
 
