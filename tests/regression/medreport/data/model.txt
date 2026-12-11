@@ -1,0 +1,5 @@
+conv=[(1, 8, 5, 4, 2), (8, 16, 3, 2, 1), (16, 16, 3, 2, 1)] feat=16 gru_hidden=32 embed=16 vocab=21 tmax=20 seed=1
+enc_epochs=30 best_enc_epoch=29 val_acc=0.9179 test_acc=0.8510 test_correct=531/624
+dec_epochs=40 best_dec_epoch=14 val_report_exact=0.9256 test_report_exact=0.8494 report_len min/mean/max=10/15.79/18
+weights_floats=10007
+dataset=pneumoniamnist_224.npz md5=d6a3c71de1b945ea11211b03746c1fe1
