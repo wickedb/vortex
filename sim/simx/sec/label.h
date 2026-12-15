@@ -43,6 +43,13 @@ public:
   virtual bool authorize(const MemLabel& label, uint32_t hart_id, bool is_write,
                          bool is_fetch, uint64_t addr) const = 0;
 
+  // Whether a read that hits in a shared cache raises the reader's taint.
+  // Off only in the VX_CHECKER_CTL_HIT_NO_TAINT control, which models taint
+  // resolved only where a request reaches memory.
+  virtual bool hit_raises_taint() const = 0;
+  virtual bool authorize_no_taint(const MemLabel& label, uint32_t hart_id,
+                                  bool is_fetch, uint64_t addr) const = 0;
+
   // Whether a deny takes effect (the port checker's ENFORCE). Without it a
   // labeled cache counts its denies but delivers and merges as if allowed.
   virtual bool enforcing() const = 0;

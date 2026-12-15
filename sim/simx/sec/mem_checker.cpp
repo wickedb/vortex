@@ -584,6 +584,18 @@ public:
     return this->apply_taint(label, this->taint_slot(hart_id), is_write, contrib);
   }
 
+  bool hit_raises_taint() const { return !config_.ctl_hit_no_taint; }
+
+  bool authorize_no_taint(const MemLabel& label, uint32_t hart_id, bool is_fetch,
+                          uint64_t addr) const {
+    if (!label.valid)
+      return true;
+    if (in_stack(addr))
+      return !is_fetch && (stack_core(addr) == this->core_of(hart_id));
+    uint32_t contrib;
+    return this->judge(label, this->tenant_of(hart_id), need_of(false, is_fetch), &contrib);
+  }
+
   // Confinement (kernel_identity_oct16.md). An allowed read raises the
   // reader's taint by its contributors; an allowed write must land in a
   // granule whose owners cover the writer's taint. Unclaimed memory covers
@@ -1008,6 +1020,15 @@ bool MemChecker::authorize(const MemLabel& label, uint32_t hart_id, bool is_writ
   return impl_->authorize(label, hart_id, is_write, is_fetch, addr);
 }
 
+bool MemChecker::hit_raises_taint() const {
+  return impl_->hit_raises_taint();
+}
+
+bool MemChecker::authorize_no_taint(const MemLabel& label, uint32_t hart_id,
+                                    bool is_fetch, uint64_t addr) const {
+  return impl_->authorize_no_taint(label, hart_id, is_fetch, addr);
+}
+
 bool MemChecker::enforcing() const {
   return impl_->enforcing();
 }
@@ -1032,5 +1053,6 @@ bool MemChecker::env_config(Config* out) {
   out->default_perms  = env_u32("VX_CHECKER_DEFAULT_PERMS", VX_CFG_CHECKER_DEFAULT_PERMS);
   out->tenant_from_launch = env_flag("VX_CHECKER_TENANT_FROM_LAUNCH", false);
   out->launch_taint   = env_flag("VX_CHECKER_LAUNCH_TAINT", false);
+  out->ctl_hit_no_taint = env_flag("VX_CHECKER_CTL_HIT_NO_TAINT", false);
   return true;
 }

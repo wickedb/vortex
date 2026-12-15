@@ -1648,7 +1648,8 @@ private:
         if (need_rsp) {
           MemRsp rsp{bank_req.req_tag, bank_req.hart_id, bank_req.uuid};
           if (!bank_req.write)
-            this->deliver_read(rsp, hit_sec, bank_req.addr, bank_req.hart_id, bank_req.flags.fetch);
+            this->deliver_read(rsp, hit_sec, bank_req.addr, bank_req.hart_id, bank_req.flags.fetch,
+                               /*is_hit=*/true);
           this->core_rsp_out.send(rsp);
           crsp_sent_ = true;
           DT(3, this->name() << " core-rsp: " << rsp);
@@ -1798,12 +1799,14 @@ private:
 
   // Read delivery: the line's data and label, or poison at the edge on a deny.
   void deliver_read(MemRsp &rsp, sector_t &sec, uint64_t addr, uint32_t hart_id,
-                    bool is_fetch) {
+                    bool is_fetch, bool is_hit = false) {
     rsp.data = sec.data;
     if (lab_ == nullptr)
       return;
     rsp.label = this->label_of(sec, addr);
-    if (lab_edge_ && !lab_->authorize(rsp.label, hart_id, false, is_fetch, addr)) {
+    const bool raise = !is_hit || lab_->hit_raises_taint();
+    if (lab_edge_ && !(raise ? lab_->authorize(rsp.label, hart_id, false, is_fetch, addr)
+                             : lab_->authorize_no_taint(rsp.label, hart_id, is_fetch, addr))) {
       lab_->count_label_deny(false);
       if (lab_->enforcing())
         rsp.data = lab_->poison();

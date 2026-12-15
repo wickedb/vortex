@@ -166,6 +166,9 @@ public:
     // in RTL): with the tenant from the launch, one taint for all the cores
     // of a launch. Off: one per core, as the RTL socket keeps it.
     bool     launch_taint = false;
+    // Control only (VX_CHECKER_CTL_HIT_NO_TAINT=1): a shared-cache hit
+    // raises no taint, as with taint resolved only at the memory port.
+    bool     ctl_hit_no_taint = false;
   };
 
   struct PerfStats {
@@ -323,6 +326,9 @@ public:
   MemLabel resolve_label(uint64_t addr) const override;
   bool authorize(const MemLabel& label, uint32_t hart_id, bool is_write,
                  bool is_fetch, uint64_t addr) const override;
+  bool hit_raises_taint() const override;
+  bool authorize_no_taint(const MemLabel& label, uint32_t hart_id,
+                          bool is_fetch, uint64_t addr) const override;
   bool enforcing() const override;
   std::shared_ptr<mem_block_t> poison() const override;
   void count_label_deny(bool is_write) override;
