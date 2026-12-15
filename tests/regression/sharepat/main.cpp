@@ -56,7 +56,7 @@ uint32_t    num_images = 32;
 uint32_t    hidden     = 128;
 uint32_t    share_bytes = 65536;   // -s: payload for -c share-*
 std::string data_dir   = MEDVAL_DATA_DIR;
-// -c ours|ttp: cost mode for pattern 2, honest workflow only (no attacks).
+// -c ours|copy|ttp: cost mode for pattern 2, honest workflow only (no attacks).
 //   ours: M runs on H's confined query in place.
 //   ttp:  spatial-isolation baseline (Elasticlave §3.1): a third tenant T both
 //         trust; every hop goes sender -> unclaimed staging -> receiver, no grants.
@@ -272,12 +272,18 @@ uint32_t all_threads() {
 }
 int32_t  last_tenant = -1;
 uint32_t tenant_changes = 0, launches = 0;
-uint64_t bytes_copied = 0, phase_cyc = 0;
+uint64_t bytes_copied = 0, phase_cyc = 0, cost_acc = 0;
+// The scrub at a tenant change clears MCYCLE, so cycles are summed per launch.
+uint64_t cost_cycles() { return cost_acc; }
 void cost_launch(vx_queue_h q, uint32_t tenant, vx_kernel_h k, const kernel_arg_t& a, uint32_t threads) {
-    if (last_tenant >= 0 && uint32_t(last_tenant) != tenant) ++tenant_changes;
+    const bool changed = last_tenant >= 0 && uint32_t(last_tenant) != tenant;
+    if (changed) ++tenant_changes;
     last_tenant = int32_t(tenant);
     ++launches;
+    const uint64_t before = kernel_cycles();
     launch(q, k, a, threads);
+    const uint64_t after = kernel_cycles();
+    cost_acc += (changed || after < before) ? after : after - before;
 }
 // A copy kernel on `tenant`'s queue; counts the bytes it moves.
 void cost_copy(vx_queue_h q, uint32_t tenant, vx_kernel_h k, uint32_t src, uint32_t dst, uint32_t bytes) {
@@ -286,7 +292,7 @@ void cost_copy(vx_queue_h q, uint32_t tenant, vx_kernel_h k, uint32_t src, uint3
     bytes_copied += (bytes + 3) / 4 * 4;
 }
 void cost_phase(const char* what) {
-    uint64_t now = kernel_cycles();
+    uint64_t now = cost_cycles();
     std::printf("COSTPHASE %-44s cycles=%llu\n", what, (unsigned long long)(now - phase_cyc));
     phase_cyc = now;
 }
@@ -370,7 +376,7 @@ int main(int argc, char** argv) {
         const uint32_t setup_writes = dcr_writes - phase_writes;
         CHECK(vx_enqueue_write(qp, b_src, 0, payload.data(), share_bytes, 0, nullptr, nullptr));
         finish(qp);
-        phase_cyc = kernel_cycles();
+        phase_cyc = cost_cycles();
         const uint64_t c0 = phase_cyc;
         if (arm == "copy") {
             cost_copy(qp, P, sp.kern, R(0), R(3), share_bytes);   // P -> staging
@@ -388,13 +394,13 @@ int main(int argc, char** argv) {
             cost_phase("copies");
             vx_kernel_release(st.kern); vx_module_release(st.mod); vx_queue_release(qt);
         }
-        const uint64_t share_cyc = kernel_cycles() - c0;
+        const uint64_t share_cyc = cost_cycles() - c0;
         const uint32_t pre_changes = tenant_changes;
         kernel_arg_t a{};
         a.role = ROLE_SUM; a.src_addr = consume_src; a.dst_addr = R(1); a.count = words; a.nthreads = nt;
         cost_launch(qc, C, sc.kern, a, nt);
         cost_phase("C consumes");
-        const uint64_t consume_cyc = kernel_cycles() - c0 - share_cyc;
+        const uint64_t consume_cyc = cost_cycles() - c0 - share_cyc;
         uint32_t rel_writes = 0;
         vx_queue_h qd = qc;
         if (arm == "ours") { uint32_t w0 = dcr_writes; leave(qc, R(1), C); finish(qc); rel_writes = dcr_writes - w0; qd = qp; }
@@ -411,8 +417,8 @@ int main(int argc, char** argv) {
 
     if (!cost_mode.empty()) {
         // ---- Cost of pattern 2 (private inference), ours vs the TTP baseline. ----
-        if (pattern != 2 || (cost_mode != "ours" && cost_mode != "ttp")) {
-            std::printf("sharepat: -c ours|ttp needs -p2\n"); return -1;
+        if (pattern != 2 || (cost_mode != "ours" && cost_mode != "copy" && cost_mode != "ttp")) {
+            std::printf("sharepat: -c ours|copy|ttp needs -p2\n"); return -1;
         }
         auto R = [&](uint32_t k) { return 0x90000000u + k * REGION; };
         const uint32_t img_bytes = n * IMG_PIXELS, lbl_bytes = n, wts_bytes = uint32_t(wts.size()), pred_bytes = 4 * n;
@@ -421,7 +427,7 @@ int main(int argc, char** argv) {
         vx_buffer_h b_img = buf(R(0)), b_lbl = buf(R(1)), b_wts = buf(R(2));
         uint32_t final_pred = 0;
         vx_buffer_h b_final = nullptr;
-        phase_cyc = kernel_cycles();
+        phase_cyc = cost_cycles();
         uint64_t c0 = phase_cyc;
         phase_writes = dcr_writes;
         if (cost_mode == "ours") {
@@ -445,6 +451,39 @@ int main(int argc, char** argv) {
             finish(qm);
             final_pred = R(3); b_final = b_pred;
             vx_kernel_release(sm.kern); vx_module_release(sm.mod);
+        } else if (cost_mode == "copy") {
+            // No grant: the query crosses unclaimed staging into M's private
+            // memory, and the answer comes back the same way. M keeps a copy.
+            Slot sh = load(qh, H), sm = load(qm, M);
+            const uint32_t M_IMG = R(3), M_LBL = R(4), M_PRED = R(5),
+                           S_IMG = R(7), S_LBL = R(8), S_PRED = R(10), H_PRED = R(11);
+            for (uint32_t a : {M_IMG, M_LBL, M_PRED, S_IMG, S_LBL, S_PRED}) buf(a);
+            vx_buffer_h b_hpred = buf(H_PRED);
+            claim(qh, R(0), H, 0, 0, 0, 0);
+            claim(qh, R(1), H, 0, 0, 0, 0);
+            claim(qh, H_PRED, H, 0, 0, 0, 0);
+            claim(qm, R(2), M, 0, 0, 0, 0);
+            for (uint32_t a : {M_IMG, M_LBL, M_PRED}) claim(qm, a, M, 0, 0, 0, 0);
+            finish(qh); finish(qm);
+            CHECK(vx_enqueue_write(qh, b_img, 0, images.data(), img_bytes, 0, nullptr, nullptr));
+            CHECK(vx_enqueue_write(qh, b_lbl, 0, labels.data(), lbl_bytes, 0, nullptr, nullptr));
+            CHECK(vx_enqueue_write(qm, b_wts, 0, wts.data(), wts_bytes, 0, nullptr, nullptr));
+            finish(qh); finish(qm);
+            cost_copy(qh, H, sh.kern, R(0), S_IMG, img_bytes);
+            cost_copy(qh, H, sh.kern, R(1), S_LBL, lbl_bytes);
+            cost_phase("H copies query out to staging");
+            cost_copy(qm, M, sm.kern, S_IMG, M_IMG, img_bytes);
+            cost_copy(qm, M, sm.kern, S_LBL, M_LBL, lbl_bytes);
+            cost_phase("M copies query in");
+            kernel_arg_t a = base_args(n);
+            a.role = ROLE_INFER; a.img_addr = M_IMG; a.lbl_addr = M_LBL; a.wts_addr = R(2); a.pred_addr = M_PRED;
+            cost_launch(qm, M, sm.kern, a, n);
+            cost_phase("M infers on its copy");
+            cost_copy(qm, M, sm.kern, M_PRED, S_PRED, pred_bytes);
+            cost_copy(qh, H, sh.kern, S_PRED, H_PRED, pred_bytes);
+            cost_phase("M copies answer out, H copies it in");
+            final_pred = H_PRED; b_final = b_hpred;
+            for (Slot x : {sh, sm}) { vx_kernel_release(x.kern); vx_module_release(x.mod); }
         } else {
             // Spatial isolation: every buffer has one owner and no grant;
             // staging buffers are unclaimed (untrusted) memory.
@@ -484,7 +523,7 @@ int main(int argc, char** argv) {
             for (Slot x : {sh, sm, st}) { vx_kernel_release(x.kern); vx_module_release(x.mod); }
             vx_queue_release(qt);
         }
-        const uint64_t kc = kernel_cycles() - c0;
+        const uint64_t kc = cost_cycles() - c0;
         std::vector<uint32_t> pr = download(qh, b_final, n);
         uint32_t right = 0;
         for (uint32_t i = 0; i < n; ++i)
