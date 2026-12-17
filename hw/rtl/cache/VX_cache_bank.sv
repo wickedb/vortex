@@ -842,7 +842,13 @@ module VX_cache_bank import VX_gpu_pkg::*, VX_sec_pkg::*; #(
         if (LABEL_EDGE != 0) begin : g_edge_contrib
             // Above the edge the response attr is the contributor mask
             // (read-only: a write response carries no contributor).
-            assign label_rsp_st1 = `UP(MEM_RSP_ATTR_WIDTH)'((st1.lk.is_hit && ~st1.req.rw && allow && ~stack_st1)
+        `ifdef VX_CFG_CHECKER_CTL_HIT_NO_TAINT
+            // Test control: a true hit (not a replayed miss) raises no taint.
+            wire contrib_en = ~st1.req.is_creq || st1.req.is_replay;
+        `else
+            wire contrib_en = 1'b1;
+        `endif
+            assign label_rsp_st1 = `UP(MEM_RSP_ATTR_WIDTH)'((st1.lk.is_hit && ~st1.req.rw && allow && ~stack_st1 && contrib_en)
                                                            ? chk_contrib(lbl, req_owner_st1) : '0);
         end else begin : g_interior_label
             assign label_rsp_st1 = `UP(MEM_RSP_ATTR_WIDTH)'(st1.lk.hit_label);
