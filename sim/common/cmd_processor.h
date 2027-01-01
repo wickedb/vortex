@@ -58,8 +58,10 @@
 //     captured per queue instead of being written through, and replayed into
 //     the GPU when that queue's launch takes the KMU. Another queue's writes in
 //     between therefore cannot change what a launch runs.
-//   - DCR reads of the checker window are refused unless the build sets
-//     VX_CFG_CHECKER_DEBUG_READS.
+//   - With the checker, a queue reads only its own launch registers and the
+//     cache-flush register. The checker window opens with
+//     VX_CFG_CHECKER_DEBUG_READS, the performance counters with
+//     VX_CFG_CP_COUNTER_READS, and every other read is refused.
 //   Queues run independently; the KMU is the one shared resource, held by one
 //   queue from the shadow replay until its kernel drains, as in the RTL
 //   (VX_cp_launch).
@@ -137,6 +139,10 @@ public:
         // rise (kernel actually executing) then fall (kernel done)
         // before retiring the CMD_LAUNCH.
         std::function<bool()> vortex_busy;
+
+        // The backend has the checker: refuse DCR reads of state shared by all
+        // tenants (is_read_allowed in VX_cp_pkg.sv).
+        bool checker = false;
 
         // Backend decodes the MMU fault-report DCRs. Published in DEV_CAPS
         // so the runtime does not read them on a target that would leave
@@ -349,8 +355,9 @@ private:
     // to the GPU tagged with the issuing queue. Returns true unless dropped.
     bool dcr_write_(uint32_t qi, uint32_t addr, uint32_t value, bool indirect);
     static bool is_setup_write_(uint32_t addr);
-    // A DCR read on behalf of queue `qi`. Reads of the privileged window are
-    // refused (counted, answered with 0) unless VX_CFG_CHECKER_DEBUG_READS.
+    // A DCR read on behalf of queue `qi`, refused (counted, answered with 0)
+    // unless it is the queue's own launch register or is_read_allowed_.
+    bool is_read_allowed_(uint32_t addr) const;
     uint32_t dcr_read_(uint32_t qi, uint32_t addr, uint32_t tag);
     // Take the KMU for queue `qi` if it is free: replay the queue's launch
     // shadow into the GPU, then start. False if another queue holds it.

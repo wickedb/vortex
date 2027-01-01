@@ -272,6 +272,22 @@ package VX_cp_pkg;
         && (addr <  `VX_DCR_ADDR_BITS'(`VX_DCR_CHECKER_STATE_END));
   endfunction
 
+  // Reads the command processor passes on to the GPU. With the checker, only
+  // what is listed here: every other register is shared by all tenants, so a
+  // read of it is refused (answered with 0 and counted). Launch registers never
+  // get here, as a queue reads back its own shadow.
+  function automatic logic is_read_allowed(input logic [`VX_DCR_ADDR_BITS-1:0] addr);
+    if (is_checker_addr(addr))
+      return (`VX_CFG_CHECKER_DEBUG_READS != 0);
+`ifdef VX_CFG_CHECKER_ENABLE
+    if (addr == `VX_DCR_ADDR_BITS'(`VX_DCR_BASE_MPM_VALUE))
+      return (`VX_CFG_CP_COUNTER_READS != 0);
+    return (addr == `VX_DCR_ADDR_BITS'(`VX_DCR_BASE_CACHE_FLUSH));   // answers 0
+`else
+    return 1'b1;
+`endif
+  endfunction
+
   // The checker writes that resolve with an outcome (VX_checker_dcr).
   function automatic logic is_setup_op_addr(input logic [`VX_DCR_ADDR_BITS-1:0] addr);
     return (addr == `VX_DCR_ADDR_BITS'(`VX_DCR_CHECKER_BUF_COMMIT))

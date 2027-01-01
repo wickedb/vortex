@@ -250,7 +250,7 @@ module VX_cp_axil_regfile
         6'h28: return q_seqnum[qid][31:0];        // RO mirror
         6'h2C: return q_error[qid];               // RW1C
         6'h30: return last_dcr_rsp[qid];          // RO — this queue's last CMD_DCR_READ response
-        6'h34: return dcr_blocked[qid];           // RO — this queue's refused checker-window reads
+        6'h34: return dcr_blocked[qid];           // RO — this queue's refused DCR reads
         default: return 32'h0;
       endcase
     end

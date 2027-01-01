@@ -30,6 +30,9 @@
 //      shadow_rd_data the core supplies for that slot), with no bus request.
 //   9. A read of the checker window is refused: no bus request, one blocked
 //      pulse, response 0.
+//   9b. So is a read of a performance counter and of any other shared register,
+//      unless the build sets VX_CFG_CP_COUNTER_READS (counters only). A read of
+//      the cache-flush register still reaches the bus.
 //  10. A write to the checker window is NOT refused: it reaches the bus with
 //      its issuer (the checker judges it). A COMMIT then waits for its
 //      queue's setup_seq to move (another queue's move does not count), and
@@ -157,7 +160,7 @@ int main(int argc, char** argv) {
     EXPECT(sim->done == 0, "WRITE: done should pulse only one cycle");
 
     // ----- Test 3: CMD_DCR_READ. arg0 = addr. -----
-    constexpr uint32_t R_ADDR = 0x456;
+    constexpr uint32_t R_ADDR = 0x000;     // VX_DCR_BASE_CACHE_FLUSH: always allowed
     constexpr uint32_t R_VAL  = 0xCAFEBABE;
 
     set_cmd(sim.operator->(), OP_DCR_READ, R_ADDR, /*ignored=*/0);
@@ -289,6 +292,37 @@ int main(int argc, char** argv) {
     EXPECT(sim->done == 1,           "refused read: should retire next cycle");
     EXPECT(sim->last_rsp_data == 0,  "refused read: response must be 0");
     cycle(sim, tick);
+
+    // ----- Test 9b: the whole register space, one read each. -----
+#ifndef VX_CFG_CP_COUNTER_READS
+#define VX_CFG_CP_COUNTER_READS 0
+#endif
+    int refused = 0, passed_on = 0;
+    for (uint32_t addr = 0; addr < 0x1000; ++addr) {
+        if (addr >= 0x010 && addr < 0x025) continue;    // launch registers: test 8
+        const bool allowed = (addr == 0x000) || (addr == 0x001 && VX_CFG_CP_COUNTER_READS);
+        set_cmd(sim.operator->(), OP_DCR_READ, addr, 0x00020001);
+        sim->grant = 1;
+        sim->eval();
+        EXPECT(sim->blocked == !allowed, "read sweep: wrong blocked pulse");
+        cycle(sim, tick);
+        sim->grant = 0;
+        sim->eval();
+        EXPECT(sim->dcr_req_valid == allowed, "read sweep: wrong bus request");
+        if (allowed) {
+            cycle(sim, tick);
+            sim->dcr_rsp_valid = 1;
+            sim->dcr_rsp_data  = 0x5EC0DE;
+            cycle(sim, tick);
+            sim->dcr_rsp_valid = 0;
+            sim->eval();
+        }
+        EXPECT(sim->done == 1, "read sweep: must retire");
+        EXPECT(sim->last_rsp_data == (allowed ? 0x5EC0DEu : 0u), "read sweep: wrong value");
+        cycle(sim, tick);
+        allowed ? ++passed_on : ++refused;
+    }
+    std::printf("read sweep: %d refused, %d passed on\n", refused, passed_on);
 
     // ----- Test 10: a checker-window write reaches the bus and waits. -----
     set_cmd(sim.operator->(), OP_DCR_WRITE, 0x305, 1);  // VX_DCR_CHECKER_BUF_COMMIT

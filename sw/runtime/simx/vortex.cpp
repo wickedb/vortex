@@ -181,6 +181,9 @@ private:
       processor_.dcr_read(addr, tag, &v);
       return v;
     };
+    // SimX turns its checker on by environment (sim/simx/sec/mem_checker.cpp).
+    if (const char* s = std::getenv("VX_CHECKER"))
+      h.checker = (s[0] != '\0' && s[0] != '0');
     h.vortex_start = [this]() {
       future_ = std::async(std::launch::async, [&] { processor_.run(); });
     };

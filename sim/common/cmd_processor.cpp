@@ -183,20 +183,29 @@ bool CommandProcessor::is_setup_write_(uint32_t addr) {
     return addr == VX_DCR_CHECKER_BUF_COMMIT || addr == VX_DCR_CHECKER_BUF_LEAVE;
 }
 
+// As VX_cp_pkg::is_read_allowed.
+bool CommandProcessor::is_read_allowed_(uint32_t addr) const {
+    if (addr >= DCR_PRIV_BEGIN && addr < DCR_PRIV_END)
+        return VX_CFG_CHECKER_DEBUG_READS != 0;
+    if (!hooks_.checker)
+        return true;
+    if (addr == VX_DCR_BASE_MPM_VALUE)
+        return VX_CFG_CP_COUNTER_READS != 0;
+    return addr == VX_DCR_BASE_CACHE_FLUSH;   // answers 0
+}
+
 uint32_t CommandProcessor::dcr_read_(uint32_t qi, uint32_t addr, uint32_t tag) {
-#if VX_CFG_CHECKER_DEBUG_READS == 0
-    if (addr >= DCR_PRIV_BEGIN && addr < DCR_PRIV_END) {
-        QState& q = qs_[qi];
-        if (q.dcr_blocked != 0xFFFFFFFFu)
-            ++q.dcr_blocked;
-        return 0;
-    }
-#endif
     // A queue reads back its own launch registers, not whichever queue's
     // the GPU last saw.
     const int si = shadow_index_(addr);
     if (si >= 0)
         return qs_[qi].shadow[si];
+    if (!is_read_allowed_(addr)) {
+        QState& q = qs_[qi];
+        if (q.dcr_blocked != 0xFFFFFFFFu)
+            ++q.dcr_blocked;
+        return 0;
+    }
     return hooks_.vortex_dcr_read ? hooks_.vortex_dcr_read(addr, tag) : 0;
 }
 

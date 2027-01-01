@@ -166,6 +166,9 @@ private:
       processor_.dcr_read(addr, tag, &v);
       return v;
     };
+#ifdef VX_CFG_CHECKER_ENABLE
+    h.checker = true;
+#endif
     h.vortex_start = [this]() {
       future_ = std::async(std::launch::async, [&] { processor_.run(); });
     };

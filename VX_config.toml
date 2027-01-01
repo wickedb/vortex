@@ -336,6 +336,14 @@ VX_CFG_CHECKER_DEFAULT_PERMS = 7
 # its counters on stderr, so nothing in-tree needs this.
 VX_CFG_CHECKER_DEBUG_READS = 0
 
+# Reads of the performance counters through the command processor, in a build
+# with the checker. 0 refuses them, as a production build must: a confined
+# kernel can pass what it read through an instruction count (countread), and
+# the counts are the whole GPU's, not the reading tenant's. 1 is for
+# measurement; blackbox.sh sets it with --perf. Without the checker the
+# counters are always readable.
+VX_CFG_CP_COUNTER_READS = 0
+
 # Cycles every header-store lookup adds. 0 is the design point: the store is
 # on chip, and R5 closed its read at 300 MHz with slack, so the lookup overlaps
 # the DRAM access it gates. There is no header cache in front of the store; it

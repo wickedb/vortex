@@ -122,8 +122,7 @@ module VX_cp_dcr_proxy
   // Commands the proxy completes without the GPU's DCR bus.
   wire to_shadow  = !is_read && !is_flush && is_shadow_addr(cmd_addr);
   wire from_shadow = is_read && is_shadow_addr(cmd_addr);
-  // VX_CFG_CHECKER_DEBUG_READS is always defined (0 by default).
-  wire refuse_read = (`VX_CFG_CHECKER_DEBUG_READS == 0) && is_read && is_checker_addr(cmd_addr);
+  wire refuse_read = is_read && !from_shadow && !is_read_allowed(cmd_addr);
   logic [QW-1:0] q_r;
   logic [1:0]    seq_snap;   // the queue's setup_seq when its write went out
   logic          fault_r;
