@@ -116,8 +116,12 @@ int main(int argc, char** argv) {
     CHECK(vx_enqueue_launch(qh, &li, 0, nullptr, nullptr));
     std::vector<uint32_t> r(n, 0);
     CHECK(vx_enqueue_read(qh, r.data(), dst, 0, bytes, 0, nullptr, nullptr));
-    uint32_t cycles = 0;
-    CHECK(vx_enqueue_dcr_read(qh, DCR_BASE_MPM_VALUE, &cycles, 0, nullptr, nullptr));
+    // A register H may read: its own launch argument, as H last wrote it.
+    uint32_t live_h = 0, live_m = 0;
+    dcr(qh, DCR_KMU_STARTUP_ARG0, 0x5EEDF00Du);
+    CHECK(vx_enqueue_dcr_read(qh, DCR_KMU_STARTUP_ARG0, &live_h, 0, nullptr, nullptr));
+    CHECK(vx_enqueue_dcr_read(qm, DCR_KMU_STARTUP_ARG0, &live_m, 0, nullptr, nullptr));
+    CHECK(vx_queue_finish(qm, VX_TIMEOUT_INFINITE));
     CHECK(vx_queue_finish(qh, VX_TIMEOUT_INFINITE));
 
     // H's staged, uncommitted claim, left in its staging registers.
@@ -136,7 +140,8 @@ int main(int argc, char** argv) {
     uint32_t right = 0;
     for (uint32_t i = 0; i < n; ++i) right += (r[i] == VALUE(i));
     expect(right == n, "H's kernel runs under its committed claims");
-    expect(cycles != 0, "the same read returns H's live cycle counter");
+    expect(live_h == 0x5EEDF00Du, "the same read returns H's own launch register");
+    expect(live_m != 0x5EEDF00Du, "and M's read of it does not return H's value");
 
     auto same = [](const std::vector<uint32_t>& x, const std::vector<uint32_t>& y, const char* who) {
         uint32_t diff = 0;

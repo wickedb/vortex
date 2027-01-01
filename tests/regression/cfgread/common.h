@@ -5,11 +5,11 @@
 // read back a claim, staged or committed, its own or another's. H (tenant 0)
 // commits one claim and stages a second with distinctive values; then H and
 // M (tenant 1) read every register of the window, and each word must equal
-// what that register read before H's setup. The same read, of the cycle
-// counter, must return a live value, so a silent read path cannot pass.
+// what that register read before H's setup. The same read, of H's own
+// launch register, must return its value, so a silent read path cannot pass.
 // Run with: VX_CHECKER=1 VX_CHECKER_ENFORCE=1 and --cores=2.
 // Mirror of the checker DCR registers in VX_types.toml.
-#define DCR_BASE_MPM_VALUE       0x001
+#define DCR_KMU_STARTUP_ARG0     0x014
 #define DCR_CHECKER_STATE_BEGIN  0x300
 #define DCR_CHECKER_BUF_BASE     0x300
 #define DCR_CHECKER_BUF_SIZE     0x301

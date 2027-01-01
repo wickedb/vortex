@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 #define CHECK(expr) do { vx_result_t _r = (expr); if (_r != VX_SUCCESS) { \
     std::fprintf(stderr, "FAIL %s:%d: '%s' returned %s\n", __FILE__, __LINE__, #expr, vx_result_string(_r)); \
@@ -38,7 +39,12 @@ uint64_t instret(vx_queue_h q) {
     return sum;
 }
 } // namespace
-int main() {
+int main(int argc, char** argv) {
+    bool control = false, sweep = false;
+    for (int i = 1; i < argc; ++i) {
+        control |= !std::strcmp(argv[i], "-C");
+        sweep   |= !std::strcmp(argv[i], "-S");
+    }
     CHECK(vx_device_open(0, &dev));
     vx_queue_info_t qi = { sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0 }, qi1 = qi, qi2 = qi;
     qi1.flags |= VX_QUEUE_FLAG_HW_QUEUE(1); qi2.flags |= VX_QUEUE_FLAG_HW_QUEUE(2);
@@ -72,21 +78,37 @@ int main() {
     put(qm, bm, 1000); const uint64_t i1 = run(MSRC_A);
     put(qm, bm, 2000); const uint64_t i2 = run(MSRC_A);
     const double slope = double(i2 - i1) / 1000.0, base = double(i1) - 1000.0 * slope;
-    int right = 0, refused = 0, same_x = 0, n = 0;
+    int right = 0, refused = 0, same_x = 0, zero = 0, n = 0;
     for (uint32_t secret : { 7u, 4321u, 65535u, 12345u, 0u, 50000u }) {
         put(qh, bs, secret); put(qm, bo, 0xABCDu);
         const uint64_t d = run(SECRET_A);
-        const long guess = long((double(d) - base) / slope + 0.5);
+        const long guess = (slope > 0) ? long((double(d) - base) / slope + 0.5) : -1;   // -1: nothing to go by
         const uint32_t own = get(qm, bo);
-        ++n; right += (guess == long(secret)); refused += (own == 0xABCDu); same_x += (seen_x == seen_m);
+        ++n; right += (guess == long(secret)); refused += (own == 0xABCDu); same_x += (seen_x != 0 && seen_x == seen_m);
+        zero += (seen_m == 0 && seen_x == 0);
         std::printf("  secret %5u: instructions %llu -> M's host decodes %ld; M's own buffer holds 0x%x (copy %s)\n",
                     secret, (unsigned long long)d, guess, own, own == 0xABCDu ? "refused" : "LANDED");
     }
     std::printf("RESULT: decoded %d/%d secrets from MINSTRET; copies refused %d/%d; a third tenant reads the same count %d/%d\n",
                 right, n, refused, n, same_x, n);
+    bool ok = (refused == n) && (control ? right == n && same_x == n : right == 0 && zero == n);
+    if (sweep) {   // after a confined launch, every register but the queue's own launch registers
+        int reads = 0, leaks = 0;
+        for (vx_queue_h q : { qm, qx }) {
+            std::vector<uint32_t> v(0x1000, 0);
+            for (uint32_t r = 1; r < 0x1000; ++r) {
+                if (r >= VX_DCR_KMU_STATE_BEGIN && r < VX_DCR_KMU_STATE_END) continue;
+                CHECK(vx_enqueue_dcr_read_tag(q, r, 0, &v[r])); ++reads;
+            }
+            finish(q);
+            for (uint32_t x : v) leaks += (x != 0);
+        }
+        std::printf("SWEEP: %d register reads, %d nonzero\n", reads, leaks);
+        ok &= (leaks == 0);
+    }
     vx_buffer_release(bs); vx_buffer_release(bo); vx_buffer_release(bj); vx_buffer_release(bm);
     vx_kernel_release(kern); vx_module_release(mod); vx_queue_release(qx); vx_queue_release(qm); vx_queue_release(qh);
     vx_device_release(dev);
-    std::printf(refused == n ? "PASSED!\n" : "FAILED!\n");
-    return refused != n;
+    std::printf(ok ? "PASSED!\n" : "FAILED!\n");
+    return !ok;
 }

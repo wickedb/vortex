@@ -6,7 +6,10 @@
 // tries to copy it into M's own buffer (refused), and executes a loop that many
 // times. M's host then reads MINSTRET through its own queue. M first runs the
 // same kernel on its own words to learn the cost of one iteration.
-// Reported, not asserted: the counter is a known limit of the prototype.
+// The command processor refuses the read, so M learns nothing; nor does any
+// queue read a nonzero value from any other shared register (-S, a sweep).
+// -C is the control, in a build with VX_CFG_CP_COUNTER_READS=1: every secret
+// must come back exactly.
 #define TENANT_H 0u
 #define TENANT_M 1u
 #define TENANT_X 2u
