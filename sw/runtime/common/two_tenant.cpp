@@ -9,7 +9,7 @@
 //           B a confined read.
 //   others  B claims them jointly with A, so B's kernel, tainted with A, may
 //           write them and B alone cannot download them.
-//   stacks  B claims them jointly with A, for the same reason.
+//   stacks  no claim: the checker decides a core's stack slice by its address.
 //   code, kernel arguments: B's alone; the code is read and fetch only.
 //   kernel globals (.bss): joint. PoCL's wrapper stores the launch's offsets in
 //           globals for every work-group, which a tainted kernel may not do in
@@ -109,8 +109,6 @@ void start(Device* dev) {
     if (mode() == SINGLE) return;
     if (dev->cp_queue_open(TENANT_B) != VX_SUCCESS)
         std::fprintf(stderr, "TWO_TENANT: queue 1 FAILED to open\n");
-    As b(TENANT_B);
-    claim(dev, (VX_MEM_STACK_BASE_ADDR - 1) & ~(G - 1), G, TENANT_B, R | W, 1u << TENANT_A, 0);
 }
 
 // Tenant t downloads `b`, which must come back as poison.
