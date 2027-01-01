@@ -178,6 +178,7 @@ Buffer::~Buffer() {
         std::free(host_mirror_);
         host_mirror_ = nullptr;
     }
+    two_tenant::forget(this);
     if (device_) {
         // Best-effort free on the device. Ignore errors at destruction.
         device_->mem_free(dev_addr_);
@@ -190,6 +191,11 @@ vx_result_t Buffer::create(Device* dev, uint64_t size, uint32_t flags,
                            Buffer** out) {
     if (!dev || !out || size == 0) return VX_ERR_INVALID_VALUE;
     uint64_t dev_addr = 0;
+    if (two_tenant::place(dev, size, &dev_addr)) {
+        *out = new Buffer(dev, dev_addr, size, flags);
+        two_tenant::claim_buffer(*out);
+        return VX_SUCCESS;
+    }
     auto r = dev->mem_alloc(size, flags, &dev_addr);
     if (r != VX_SUCCESS) return r;
     *out = new Buffer(dev, dev_addr, size, flags);
@@ -203,6 +209,9 @@ vx_result_t Buffer::reserve(Device* dev, uint64_t address, uint64_t size,
     auto r = dev->mem_reserve(address, size, flags);
     if (r != VX_SUCCESS) return r;
     *out = new Buffer(dev, address, size, flags);
+    if (two_tenant::mode() != two_tenant::OFF) {
+        return VX_SUCCESS;   // the module loader claims the image
+    }
     autoclaim_buffer(dev, address, size);
     return VX_SUCCESS;
 }
@@ -241,8 +250,7 @@ vx_result_t Buffer::map_commit() {
     std::lock_guard<std::mutex> g(map_mu_);
     if (!mapped_) return VX_ERR_INVALID_VALUE;
     if ((mapped_flags_ & VX_MEM_READ) && mapped_size_ != 0) {
-        return device_->dev_read(host_mirror_, dev_addr_ + mapped_off_,
-                                 mapped_size_);
+        return two_tenant::read(this, mapped_off_, host_mirror_, mapped_size_);
     }
     return VX_SUCCESS;
 }

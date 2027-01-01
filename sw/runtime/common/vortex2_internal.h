@@ -236,6 +236,7 @@ public:
     // to its queue's hardware queue (VX_QUEUE_FLAG_HW_QUEUE).
     vx_result_t cp_queue_open(uint32_t q);
     static void cp_bind_thread_queue(uint32_t q);
+    static uint32_t cp_thread_queue();
 
     vx_result_t cp_submit_dcr_write(uint32_t addr, uint32_t value);
     // Acknowledge the calling thread's queue's Q_ERROR (VX_ERR_SETUP_REFUSED).
@@ -583,6 +584,7 @@ public:
 
     Device*  device()      { return device_; }
     uint64_t dev_address() const { return dev_addr_; }
+    void     relocate(uint64_t addr) { dev_addr_ = addr; }   // two-tenant mode
     uint64_t size()        const { return size_; }
     uint32_t flags()       const { return flags_; }
 
@@ -628,6 +630,32 @@ private:
 // a refcount on the owning module). Kernel objects are cached on the
 // module the first time they're requested by name and reused thereafter.
 // ============================================================================
+
+// Two-tenant mode (VX_CHECKER_TWO_TENANT, two_tenant.h): runs an unmodified
+// single-queue program as a data owner A (tenant 0: uploads and downloads) and
+// a kernel owner B (tenant 1: code, launches).
+namespace two_tenant {
+enum Mode { OFF = 0, SINGLE = 1, CONFINED = 2, SOLE_OUTPUT = 3 };
+Mode mode();
+constexpr uint32_t TENANT_A = 0, TENANT_B = 1;
+// Submits on tenant t's hardware queue for the scope's lifetime.
+struct As {
+    As(uint32_t t);
+    ~As();
+    uint32_t prev;
+};
+bool place(Device* dev, uint64_t size, uint64_t* addr);
+bool args_slot(Device* dev, uint64_t size, uint64_t* addr);
+void claim_buffer(Buffer* b);
+// The image: its first granule is code, B's alone, writable until image_loaded;
+// any granule after it is .bss, joint (link32_bss_granule.ld). Returns where
+// .bss starts.
+uint64_t claim_image(Device* dev, uint64_t addr, uint64_t size);
+void image_loaded(Device* dev, uint64_t addr);
+void forget(Buffer* b);
+vx_result_t read(Buffer* b, uint64_t off, void* host, uint64_t size);
+vx_result_t before_launch(Device* dev, std::vector<uint8_t>& args);
+} // namespace two_tenant
 
 class Module;
 class Kernel;

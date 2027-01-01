@@ -246,8 +246,7 @@ vx_result_t Queue::enqueue_read(void* host, Buffer* src, uint64_t so,
             *s = now_ns();
             std::lock_guard<std::mutex> g(enqueue_mu_);
             // Device->host through the CP's DMA engine (CMD_MEM_READ).
-            r = device_->cp_submit_mem_read(host,
-                                            src->dev_address() + so, sz);
+            r = two_tenant::read(src, so, host, sz);
             *e = now_ns();
         }
         src->release();
@@ -393,7 +392,16 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
     Command cmd;
     cmd.queued_ns = now_ns();
     cmd.work = [this, kernel, ndim, lmem_size, flush_caches, grid_in, block_in, lg_in,
-                args_blob = std::move(args_blob)](uint64_t* s, uint64_t* e) {
+                args_blob = std::move(args_blob)](uint64_t* s, uint64_t* e) mutable {
+        {
+            auto tr = two_tenant::before_launch(device_, args_blob);
+            if (tr != VX_SUCCESS) {
+                if (kernel) kernel->release();
+                *s = *e = now_ns(); return tr;
+            }
+        }
+        two_tenant::As launcher(two_tenant::mode() > two_tenant::SINGLE
+                                ? two_tenant::TENANT_B : hw_queue_);
         // Launch PCs, derived from the retained kernel handle. has_kernel is
         // false on the legacy escape hatch (caller pre-programmed the DCRs).
         // kernel_pc  → KERNEL_ENTRY: the selected kernel's function entry,

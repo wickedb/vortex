@@ -192,6 +192,10 @@ vx_result_t Device::args_slot_acquire(uint64_t size, uint64_t* out_addr,
                                       bool* out_pooled) {
     if (!out_addr || !out_pooled) return VX_ERR_INVALID_VALUE;
     if (size > ARGS_SLOT_SIZE) {
+        if (two_tenant::args_slot(this, size, out_addr)) {
+            *out_pooled = false;
+            return VX_SUCCESS;
+        }
         // Oversized args block — one-off allocation, not pooled.
         *out_pooled = false;
         return this->mem_alloc(size, /*VX_MEM_READ*/ 0x1, out_addr);
@@ -209,6 +213,7 @@ vx_result_t Device::args_slot_acquire(uint64_t size, uint64_t* out_addr,
         }
     }
     // Pool empty — allocate a fresh pooled slot (recycled on release).
+    if (two_tenant::args_slot(this, ARGS_SLOT_SIZE, out_addr)) return VX_SUCCESS;
     return this->mem_alloc(ARGS_SLOT_SIZE, /*VX_MEM_READ*/ 0x1, out_addr);
 }
 
@@ -281,6 +286,8 @@ Device::CpQueue& Device::cpq_() {
 uint32_t Device::cp_qoff_(uint32_t off) const {
     return off + tls_cp_queue * CP_Q_STRIDE;
 }
+
+uint32_t Device::cp_thread_queue() { return tls_cp_queue; }
 
 void Device::cp_bind_thread_queue(uint32_t q) {
     tls_cp_queue = q;
