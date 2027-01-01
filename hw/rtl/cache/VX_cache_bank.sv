@@ -836,7 +836,13 @@ module VX_cache_bank import VX_gpu_pkg::*, VX_sec_pkg::*; #(
     `endif
         wire allow = stack_st1 ? stack_ok_st1
                    : (covers && chk_authorize_label(lbl, req_owner_st1, st1.req.rw, req_fetch_st1, owner_epoch));
+    `ifdef VX_CFG_CHECKER_CTL_HIT_NO_JUDGE
+        // Test control: a read answered by a true hit (not a replayed miss) is
+        // not judged, as with a checker at the memory port alone.
+        wire judged = st1.req.rw || ((LABEL_EDGE != 0) && (~st1.req.is_creq || st1.req.is_replay));
+    `else
         wire judged = st1.req.rw || (LABEL_EDGE != 0);
+    `endif
         assign label_deny_st1 = do_lookup_st1 && judged && st1.lk.is_hit && ~allow;
     `ifdef VX_CFG_CHECKER_TAINT_ENABLE
         if (LABEL_EDGE != 0) begin : g_edge_contrib
