@@ -207,17 +207,23 @@ vx_result_t Module::load_bytes(Device* dev, const void* bytes_, size_t size,
         if (r != VX_SUCCESS) { image->release(); return r; }
     }
 
+    two_tenant::As loader(two_tenant::mode() > two_tenant::SINGLE
+                          ? two_tenant::TENANT_B : Device::cp_thread_queue());
     // Synchronously upload the binary payload + zero the BSS region.
     // Routed via dev_write (the CP's DMA on a CP-only-DMA backend); still
     // synchronous, so Module stays a pure synchronous primitive — the
     // caller doesn't need a queue handy to load a module.
+    const bool split = two_tenant::mode() != two_tenant::OFF;
+    uint64_t bss = v.min_vma + v.bin_sz;
+    if (split) bss = two_tenant::claim_image(dev, v.min_vma, v.rt_sz);
     r = dev->dev_write(v.min_vma, v.bin, v.bin_sz);
     if (r != VX_SUCCESS) { image->release(); return r; }
-    if (v.rt_sz > v.bin_sz) {
-        std::vector<uint8_t> zeros(v.rt_sz - v.bin_sz, 0);
-        r = dev->dev_write(v.min_vma + v.bin_sz, zeros.data(), v.rt_sz - v.bin_sz);
+    if (v.max_vma > bss) {
+        std::vector<uint8_t> zeros(v.max_vma - bss, 0);
+        r = dev->dev_write(bss, zeros.data(), zeros.size());
         if (r != VX_SUCCESS) { image->release(); return r; }
     }
+    if (split) two_tenant::image_loaded(dev, v.min_vma);
 
     // Build the Module. Symbol table comes from the footer if present;
     // otherwise we fall back to a single "main" entry at min_vma.

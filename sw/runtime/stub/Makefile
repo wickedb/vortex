@@ -41,6 +41,7 @@ SRCS := \
 	$(RT_COMMON_DIR)/result.cpp \
 	$(RT_COMMON_DIR)/device.cpp \
 	$(RT_COMMON_DIR)/buffer.cpp \
+	$(RT_COMMON_DIR)/two_tenant.cpp \
 	$(RT_COMMON_DIR)/queue.cpp \
 	$(RT_COMMON_DIR)/event.cpp \
 	$(RT_COMMON_DIR)/module.cpp \
