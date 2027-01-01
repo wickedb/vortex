@@ -7,6 +7,9 @@
 
 #include "vortex2_internal.h"
 
+#include <fstream>
+#include <set>
+#include <utility>
 #include <cstdio>
 #include <cstdlib>
 
@@ -76,10 +79,10 @@ const AutoClaimConfig& autoclaim_config() {
 // setup can be trusted (PROJECT.md §8.4). Turning a policy problem into an
 // application crash would make the sweep harder to debug, not safer — but a
 // silent failure would let a run look protected when it is not, so it prints.
-void autoclaim_buffer(Device* dev, uint64_t dev_addr, uint64_t size) {
+// `batched`: the caller holds a CP batch open around several claims.
+void autoclaim_range(Device* dev, uint64_t dev_addr, uint64_t size,
+                     bool batched = false) {
   const auto& cfg = autoclaim_config();
-  if (!cfg.enabled || dev == nullptr || size == 0)
-    return;
 
   // The DCR data bus is 32 bits and the checker stages base/size as uint32_t,
   // so a claim outside the low 4 GB cannot be expressed. Truncating would
@@ -93,7 +96,8 @@ void autoclaim_buffer(Device* dev, uint64_t dev_addr, uint64_t size) {
     return;
   }
 
-  dev->cp_batch_begin();
+  if (!batched)
+    dev->cp_batch_begin();
   vx_result_t r = VX_SUCCESS;
   auto w = [&](uint32_t addr, uint32_t value) {
     if (r == VX_SUCCESS)
@@ -110,7 +114,7 @@ void autoclaim_buffer(Device* dev, uint64_t dev_addr, uint64_t size) {
   w(VX_DCR_CHECKER_BUF_COMMIT, 1);  // installs the staged claim
   // cp_batch_end is always paired with cp_batch_begin, even on a mid-batch
   // error, or the ring lock is never released.
-  auto batch_r = dev->cp_batch_end();
+  auto batch_r = batched ? VX_SUCCESS : dev->cp_batch_end();
   if (r == VX_SUCCESS)
     r = batch_r;
 
@@ -124,6 +128,41 @@ void autoclaim_buffer(Device* dev, uint64_t dev_addr, uint64_t size) {
         "[VXDRV] checker autoclaim: addr=0x%llx size=%llu owner=%u\n",
         (unsigned long long)dev_addr, (unsigned long long)size, cfg.owner);
   }
+}
+
+// VX_CHECKER_CLAIM_LIST=<file>: issue every claim of a program together, before
+// its first upload and in one CP batch, as a host that knows its buffers would.
+// The runtime drains the console when a batch ends, which is a memory read and
+// so flushes after a claim: one batch means one flush. The file holds "<address> <size>" lines, taken
+// from an earlier run's VX_CHECKER_AUTOCLAIM=2 log. A buffer that is not in the
+// list is claimed on its own, and reported.
+void autoclaim_buffer(Device* dev, uint64_t dev_addr, uint64_t size) {
+  if (!autoclaim_config().enabled || dev == nullptr || size == 0)
+    return;
+  static std::set<std::pair<uint64_t, uint64_t>> listed;
+  static const char* path = std::getenv("VX_CHECKER_CLAIM_LIST");
+  static bool issued = false;
+  if (path != nullptr) {
+    if (!issued) {
+      issued = true;
+      std::ifstream in(path);
+      uint64_t a = 0, n = 0;
+      dev->cp_batch_begin();
+      while (in >> std::hex >> a >> std::dec >> n) {
+        if (listed.insert({a, n}).second)
+          autoclaim_range(dev, a, n, true);
+      }
+      if (dev->cp_batch_end() != VX_SUCCESS)
+        std::fprintf(stderr, "[VXDRV] checker claim list FAILED\n");
+      std::fprintf(stderr, "[VXDRV] checker claim list: %zu claims issued together\n",
+                   listed.size());
+    }
+    if (listed.count({dev_addr, size}))
+      return;
+    std::fprintf(stderr, "[VXDRV] checker claim list: 0x%llx (%llu bytes) not listed\n",
+                 (unsigned long long)dev_addr, (unsigned long long)size);
+  }
+  autoclaim_range(dev, dev_addr, size);
 }
 
 } // namespace
