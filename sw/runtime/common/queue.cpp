@@ -1592,6 +1592,24 @@ extern "C" vx_result_t vx_enqueue_dcr_read(vx_queue_h q,
     VX_C_ENTRY_CATCH
 }
 
+// The command processor's free-running cycle counter: a clock the host can read
+// around a launch (countread -T).
+extern "C" vx_result_t vx_device_cp_cycle(vx_device_h dev, uint64_t* out) {
+    VX_C_ENTRY_TRY
+    if (!dev || !out) return VX_ERR_INVALID_HANDLE;
+    uint32_t lo = 0, hi = 0, hi2 = 0;
+    auto* p = to_device(dev)->platform();
+    vx_result_t r = VX_SUCCESS;
+    do {
+        if ((r = p->cp_reg_read(0x014, &hi)) != VX_SUCCESS) return r;
+        if ((r = p->cp_reg_read(0x010, &lo)) != VX_SUCCESS) return r;
+        if ((r = p->cp_reg_read(0x014, &hi2)) != VX_SUCCESS) return r;
+    } while (hi != hi2);
+    *out = (uint64_t(hi) << 32) | lo;
+    return VX_SUCCESS;
+    VX_C_ENTRY_CATCH
+}
+
 // The read's tag word, e.g. which counter of which core (countread).
 extern "C" vx_result_t vx_enqueue_dcr_read_tag(vx_queue_h q, uint32_t addr,
                                                uint32_t tag, uint32_t* host_dst) {

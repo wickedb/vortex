@@ -10,6 +10,8 @@
 // queue read a nonzero value from any other shared register (-S, a sweep).
 // -C is the control, in a build with VX_CFG_CP_COUNTER_READS=1: every secret
 // must come back exactly.
+// -T times the launches from the host instead. Reported, not asserted: how long
+// a launch takes is out of scope (xrtsim, whose command processor has a clock).
 #define TENANT_H 0u
 #define TENANT_M 1u
 #define TENANT_X 2u

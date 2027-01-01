@@ -2,6 +2,8 @@
 #include <vortex2.h>
 #include <VX_types.h>
 #include "common.h"
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +12,7 @@
 #define CHECK(expr) do { vx_result_t _r = (expr); if (_r != VX_SUCCESS) { \
     std::fprintf(stderr, "FAIL %s:%d: '%s' returned %s\n", __FILE__, __LINE__, #expr, vx_result_string(_r)); \
     std::exit(1); } } while (0)
+extern "C" vx_result_t vx_device_cp_cycle(vx_device_h dev, uint64_t* out);
 extern "C" vx_result_t vx_enqueue_dcr_read_tag(vx_queue_h q, uint32_t addr, uint32_t tag, uint32_t* host_dst);
 namespace {
 constexpr uint32_t G = 1u << 20, RW = VX_CHECKER_PERM_R | VX_CHECKER_PERM_W;
@@ -40,10 +43,11 @@ uint64_t instret(vx_queue_h q) {
 }
 } // namespace
 int main(int argc, char** argv) {
-    bool control = false, sweep = false;
+    bool control = false, sweep = false, timing = false;
     for (int i = 1; i < argc; ++i) {
         control |= !std::strcmp(argv[i], "-C");
         sweep   |= !std::strcmp(argv[i], "-S");
+        timing  |= !std::strcmp(argv[i], "-T");
     }
     CHECK(vx_device_open(0, &dev));
     vx_queue_info_t qi = { sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0 }, qi1 = qi, qi2 = qi;
@@ -61,6 +65,7 @@ int main(int argc, char** argv) {
     auto put = [&](vx_queue_h q, vx_buffer_h b, uint32_t v) { CHECK(vx_enqueue_write(q, b, 0, &v, 4, 0, nullptr, nullptr)); finish(q); };
     auto get = [&](vx_queue_h q, vx_buffer_h b) { uint32_t v = 0; CHECK(vx_enqueue_read(q, &v, b, 0, 4, 0, nullptr, nullptr)); finish(q); return v; };
     uint64_t seen_x = 0, seen_m = 0;
+    double t_dev = 0, t_wall = 0;   // the last launch, as the host times it
     // Instructions M's launch on src executes, as M's own queue sees them.
     auto run = [&](uint32_t src) {
         kernel_arg_t a{ src, OWN_A, JOINT_A };
@@ -69,7 +74,11 @@ int main(int argc, char** argv) {
         CHECK(vx_device_max_occupancy_grid(dev, 1, &n, grid, block));
         vx_launch_info_t li{}; li.struct_size = sizeof(li); li.kernel = kern; li.args_host = &a; li.args_size = sizeof(a);
         li.ndim = 1; li.grid_dim[0] = grid[0]; li.block_dim[0] = block[0];
+        uint64_t c0 = 0, c1 = 0;
+        CHECK(vx_device_cp_cycle(dev, &c0)); const auto w0 = std::chrono::steady_clock::now();
         CHECK(vx_enqueue_launch(qm, &li, 0, nullptr, nullptr)); finish(qm);
+        const auto w1 = std::chrono::steady_clock::now(); CHECK(vx_device_cp_cycle(dev, &c1));
+        t_dev = double(c1 - c0); t_wall = std::chrono::duration<double>(w1 - w0).count();
         seen_m = instret(qm); seen_x = instret(qx);
         return seen_m - before;
     };
@@ -78,6 +87,25 @@ int main(int argc, char** argv) {
     put(qm, bm, 1000); const uint64_t i1 = run(MSRC_A);
     put(qm, bm, 2000); const uint64_t i2 = run(MSRC_A);
     const double slope = double(i2 - i1) / 1000.0, base = double(i1) - 1000.0 * slope;
+    if (timing) {   // the host's clock alone: fit on M's own words, then decode H's
+        put(qm, bm, 0);     run(MSRC_A); const double d0 = t_dev, w0 = t_wall;
+        put(qm, bm, 65535); run(MSRC_A); const double ds = (t_dev - d0) / 65535, ws = (t_wall - w0) / 65535;
+        int dev_ok = 0, wall_ok = 0, kept = 0, m = 0; double dev_err = 0, wall_err = 0;
+        uint32_t x = 2027;
+        for (int i = 0; i < 12; ++i) {
+            x = x * 1664525u + 1013904223u; const uint32_t secret = x >> 16;
+            put(qh, bs, secret); put(qm, bo, 0xABCDu); run(SECRET_A);
+            const double gd = (t_dev - d0) / ds, gw = (t_wall - w0) / ws;
+            kept += (get(qm, bo) == 0xABCDu); ++m;
+            dev_ok += (std::lround(gd) == long(secret)); wall_ok += (std::lround(gw) == long(secret));
+            dev_err = std::max(dev_err, std::fabs(gd - secret)); wall_err = std::max(wall_err, std::fabs(gw - secret));
+            std::printf("  secret %5u: %.0f cycles -> %.2f; wall clock %.4f s -> %.1f\n", secret, t_dev, gd, t_wall, gw);
+        }
+        std::printf("RESULT: timing: device clock exact %d/%d, worst error %.2f (%.3f cycles per unit); wall clock exact %d/%d, worst error %.0f; copies refused %d/%d\n",
+                    dev_ok, m, dev_err, ds, wall_ok, m, wall_err, kept, m);
+        std::printf(kept == m ? "PASSED!\n" : "FAILED!\n");
+        return kept != m;
+    }
     int right = 0, refused = 0, same_x = 0, zero = 0, n = 0;
     for (uint32_t secret : { 7u, 4321u, 65535u, 12345u, 0u, 50000u }) {
         put(qh, bs, secret); put(qm, bo, 0xABCDu);
