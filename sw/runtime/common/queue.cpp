@@ -1289,15 +1289,15 @@ vx_result_t Queue::clear_error() {
 
 vx_result_t Queue::enqueue_dcr_read(uint32_t addr, uint32_t* host_dst,
                                     uint32_t nw, const vx_event_h* w,
-                                    vx_event_h* out) {
+                                    vx_event_h* out, uint32_t tag) {
     if (!host_dst) return VX_ERR_INVALID_VALUE;
 
     Command cmd;
     cmd.queued_ns = now_ns();
-    cmd.work = [this, addr, host_dst](uint64_t* s, uint64_t* e) {
+    cmd.work = [this, addr, tag, host_dst](uint64_t* s, uint64_t* e) {
         *s = now_ns();
         std::lock_guard<std::mutex> g(enqueue_mu_);
-        auto r = device_->cp_submit_dcr_read(addr, /*tag=*/0, host_dst);
+        auto r = device_->cp_submit_dcr_read(addr, tag, host_dst);
         *e = now_ns();
         return r;
     };
@@ -1581,6 +1581,15 @@ extern "C" vx_result_t vx_enqueue_dcr_read(vx_queue_h q,
     VX_C_ENTRY_TRY
     if (!q) return VX_ERR_INVALID_HANDLE;
     return to_queue(q)->enqueue_dcr_read(addr, host_dst, nw, w, out);
+    VX_C_ENTRY_CATCH
+}
+
+// The read's tag word, e.g. which counter of which core (countread).
+extern "C" vx_result_t vx_enqueue_dcr_read_tag(vx_queue_h q, uint32_t addr,
+                                               uint32_t tag, uint32_t* host_dst) {
+    VX_C_ENTRY_TRY
+    if (!q) return VX_ERR_INVALID_HANDLE;
+    return to_queue(q)->enqueue_dcr_read(addr, host_dst, 0, nullptr, nullptr, tag);
     VX_C_ENTRY_CATCH
 }
 

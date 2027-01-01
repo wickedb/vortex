@@ -800,7 +800,7 @@ public:
                                   vx_event_h* out);
     vx_result_t enqueue_dcr_read (uint32_t addr, uint32_t* host_dst,
                                   uint32_t nw, const vx_event_h* w,
-                                  vx_event_h* out);
+                                  vx_event_h* out, uint32_t tag = 0);
 
     // Queue-ordered timeline ops. enqueue_signal advances `ev` to `value`
     // when the queue's prior work completes. enqueue_wait_value blocks the
